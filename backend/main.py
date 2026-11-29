@@ -134,40 +134,40 @@ app.add_middleware(
 # --- Pydantic Response Schemas ---
 
 class HealthResponse(BaseModel):
-    status: str = Field(..., example="healthy")
-    model_loaded: bool = Field(..., example=True)
-    architecture: str = Field(..., example="DenseNet-121")
-    compute_device: str = Field(..., example="cpu")
-    uptime_since: str = Field(..., example="2026-11-27T16:00:00")
-    version: str = Field(..., example="1.0.0")
+    status: str = Field(..., examples=["healthy"])
+    model_loaded: bool = Field(..., examples=[True])
+    architecture: str = Field(..., examples=["DenseNet-121"])
+    compute_device: str = Field(..., examples=["cpu"])
+    uptime_since: str = Field(..., examples=["2026-11-27T16:00:00"])
+    version: str = Field(..., examples=["1.0.0"])
 
 
 class PredictionProbabilities(BaseModel):
-    NORMAL: float = Field(..., example=0.038)
-    PNEUMONIA: float = Field(..., example=0.962)
+    NORMAL: float = Field(..., examples=[0.038])
+    PNEUMONIA: float = Field(..., examples=[0.962])
 
 
 class PredictionResponse(BaseModel):
-    filename: str = Field(..., example="patient_xray.jpeg")
-    prediction: str = Field(..., example="PNEUMONIA")
-    confidence: float = Field(..., example=0.962)
-    confidence_percentage: str = Field(..., example="96.2%")
+    filename: str = Field(..., examples=["patient_xray.jpeg"])
+    prediction: str = Field(..., examples=["PNEUMONIA"])
+    confidence: float = Field(..., examples=[0.962])
+    confidence_percentage: str = Field(..., examples=["96.2%"])
     probabilities: PredictionProbabilities
-    calibrated_threshold: float = Field(..., example=0.57)
-    risk_tier: str = Field(..., example="HIGH RISK (URGENT REVIEW)")
-    inference_time_ms: float = Field(..., example=48.2)
-    disclaimer: str = Field(..., example=DISCLAIMER_TEXT)
+    calibrated_threshold: float = Field(..., examples=[0.57])
+    risk_tier: str = Field(..., examples=["HIGH RISK (URGENT REVIEW)"])
+    inference_time_ms: float = Field(..., examples=[48.2])
+    disclaimer: str = Field(..., examples=[DISCLAIMER_TEXT])
 
 
 class GradCAMResponse(BaseModel):
-    filename: str = Field(..., example="patient_xray.jpeg")
-    prediction: str = Field(..., example="PNEUMONIA")
-    confidence_percentage: str = Field(..., example="96.2%")
-    risk_tier: str = Field(..., example="HIGH RISK (URGENT REVIEW)")
+    filename: str = Field(..., examples=["patient_xray.jpeg"])
+    prediction: str = Field(..., examples=["PNEUMONIA"])
+    confidence_percentage: str = Field(..., examples=["96.2%"])
+    risk_tier: str = Field(..., examples=["HIGH RISK (URGENT REVIEW)"])
     heatmap_base64: str = Field(..., description="Data URI for raw Grad-CAM activation heatmap")
     overlay_base64: str = Field(..., description="Data URI for superimposed radiograph with heatmap")
-    inference_time_ms: float = Field(..., example=92.5)
-    disclaimer: str = Field(..., example=DISCLAIMER_TEXT)
+    inference_time_ms: float = Field(..., examples=[92.5])
+    disclaimer: str = Field(..., examples=[DISCLAIMER_TEXT])
 
 
 # --- Helper Utilities ---
