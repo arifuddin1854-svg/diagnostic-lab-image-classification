@@ -55,6 +55,8 @@ app_state: Dict[str, Any] = {
     "device": None,
     "start_time": None,
     "metadata": {},
+    "checkpoint_loaded": False,
+    "weights_source": "uninitialized",
 }
 
 
@@ -81,14 +83,48 @@ def load_production_model() -> Tuple[torch.nn.Module, GradCAM, torch.device]:
 
     app_state["metadata"] = metadata
 
+    weights_filename = metadata.get("deployment_checkpoints", {}).get(
+        "weights_filename", "densenet121_checkpoint.pth"
+    )
+    checkpoint_path = models_dir / weights_filename
+
     print(f"[API] Loading DenseNet-121 on compute device: {device}")
     model = build_model(
         architecture="densenet121",
         num_classes=2,
-        pretrained=True,
+        pretrained=not checkpoint_path.exists(),
         freeze_backbone=True,
         dropout_rate=0.3,
     )
+
+    if checkpoint_path.exists():
+        try:
+            checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
+            state_dict = (
+                checkpoint.get("model_state_dict", checkpoint)
+                if isinstance(checkpoint, dict)
+                else checkpoint
+            )
+            model.load_state_dict(state_dict, strict=True)
+            app_state["checkpoint_loaded"] = True
+            app_state["weights_source"] = weights_filename
+            print(f"[API] Loaded fine-tuned checkpoint weights from {weights_filename}")
+        except Exception as e:
+            print(f"[API WARNING] Failed to load checkpoint {checkpoint_path}: {e}. Using ImageNet fallback.")
+            model = build_model(
+                architecture="densenet121",
+                num_classes=2,
+                pretrained=True,
+                freeze_backbone=True,
+                dropout_rate=0.3,
+            )
+            app_state["checkpoint_loaded"] = False
+            app_state["weights_source"] = "imagenet_pretrained_fallback"
+    else:
+        app_state["checkpoint_loaded"] = False
+        app_state["weights_source"] = "imagenet_pretrained_fallback"
+        print(f"[API] Checkpoint {weights_filename} not found on disk; initialized with ImageNet pretrained fallback.")
+
     model = model.to(device)
     model.eval()
 
@@ -136,6 +172,8 @@ app.add_middleware(
 class HealthResponse(BaseModel):
     status: str = Field(..., examples=["healthy"])
     model_loaded: bool = Field(..., examples=[True])
+    checkpoint_loaded: bool = Field(False, examples=[True])
+    weights_source: str = Field("imagenet_pretrained_fallback", examples=["densenet121_checkpoint.pth"])
     architecture: str = Field(..., examples=["DenseNet-121"])
     compute_device: str = Field(..., examples=["cpu"])
     uptime_since: str = Field(..., examples=["2026-11-27T16:00:00"])
@@ -248,6 +286,8 @@ async def health():
     return HealthResponse(
         status="healthy",
         model_loaded=app_state["model"] is not None,
+        checkpoint_loaded=bool(app_state.get("checkpoint_loaded", False)),
+        weights_source=str(app_state.get("weights_source", "uninitialized")),
         architecture="DenseNet-121",
         compute_device=str(app_state["device"] or "cpu"),
         uptime_since=app_state["start_time"] or datetime.now().isoformat(),
@@ -262,6 +302,8 @@ async def metadata():
         "model_architecture": "DenseNet-121",
         "classes": ["NORMAL", "PNEUMONIA"],
         "calibrated_decision_threshold": CALIBRATED_THRESHOLD,
+        "checkpoint_loaded": bool(app_state.get("checkpoint_loaded", False)),
+        "weights_source": str(app_state.get("weights_source", "uninitialized")),
         "input_resolution": [224, 224],
         "normalization": {
             "mean": [0.485, 0.456, 0.406],
