@@ -1113,6 +1113,127 @@ body {
   color: var(--border-color);
 }
 
+/* --- Clinical Batch Triage Queue --- */
+.batch-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.batch-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.batch-title-wrap h4 {
+  font-size: 0.84rem;
+  color: var(--text-primary);
+}
+
+.batch-sub {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.btn-sm {
+  padding: 6px 10px;
+  font-size: 0.76rem;
+}
+
+.batch-summary-pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.queue-pill {
+  font-size: 0.72rem;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  padding: 3px 8px;
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+}
+
+.queue-pill.urgent {
+  border-color: var(--color-pneumonia-border);
+  color: #fca5a5;
+  background: var(--color-pneumonia-bg);
+}
+
+.queue-pill.normal {
+  border-color: var(--color-normal-border);
+  color: #6ee7b7;
+  background: var(--color-normal-bg);
+}
+
+.triage-queue-wrap {
+  max-height: 185px;
+  overflow-y: auto;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+}
+
+.triage-queue-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.74rem;
+}
+
+.triage-queue-table th,
+.triage-queue-table td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.triage-queue-table th {
+  color: var(--text-muted);
+  font-weight: 600;
+  position: sticky;
+  top: 0;
+  background: var(--bg-secondary);
+}
+
+.queue-empty-row td {
+  text-align: center;
+  color: var(--text-muted);
+  padding: 14px 8px;
+}
+
+.queue-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.queue-badge.pneumonia {
+  background: var(--color-pneumonia-bg);
+  color: #fca5a5;
+  border: 1px solid var(--color-pneumonia-border);
+}
+
+.queue-badge.normal {
+  background: var(--color-normal-bg);
+  color: #6ee7b7;
+  border: 1px solid var(--color-normal-border);
+}
+
+.batch-actions-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 /* --- Helpers --- */
 .hidden {
   display: none !important;

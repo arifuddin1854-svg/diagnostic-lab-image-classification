@@ -40,6 +40,7 @@ from src.preprocessing import DEFAULT_IMAGE_SIZE, load_image, preprocess_pil_ima
 from src.utils import get_device
 
 MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024  # 15 MB
+MAX_BATCH_FILES = 20
 ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/jpg", "image/webp"]
 CALIBRATED_THRESHOLD = 0.57
 DISCLAIMER_TEXT = (
@@ -200,11 +201,32 @@ class PredictionResponse(BaseModel):
 class GradCAMResponse(BaseModel):
     filename: str = Field(..., examples=["patient_xray.jpeg"])
     prediction: str = Field(..., examples=["PNEUMONIA"])
+    confidence: float = Field(..., examples=[0.962])
     confidence_percentage: str = Field(..., examples=["96.2%"])
+    probabilities: PredictionProbabilities
+    calibrated_threshold: float = Field(..., examples=[0.57])
     risk_tier: str = Field(..., examples=["HIGH RISK (URGENT REVIEW)"])
     heatmap_base64: str = Field(..., description="Data URI for raw Grad-CAM activation heatmap")
     overlay_base64: str = Field(..., description="Data URI for superimposed radiograph with heatmap")
     inference_time_ms: float = Field(..., examples=[92.5])
+    disclaimer: str = Field(..., examples=[DISCLAIMER_TEXT])
+
+
+class BatchErrorItem(BaseModel):
+    filename: str = Field(..., examples=["corrupt.jpeg"])
+    error: str = Field(..., examples=["Invalid or corrupted image format."])
+
+
+class BatchPredictionResponse(BaseModel):
+    total_files: int = Field(..., examples=[3])
+    processed_count: int = Field(..., examples=[3])
+    failed_count: int = Field(..., examples=[0])
+    high_risk_count: int = Field(..., examples=[2])
+    standard_triage_count: int = Field(..., examples=[1])
+    calibrated_threshold: float = Field(..., examples=[0.57])
+    total_inference_time_ms: float = Field(..., examples=[145.8])
+    results: List[PredictionResponse]
+    errors: List[BatchErrorItem]
     disclaimer: str = Field(..., examples=[DISCLAIMER_TEXT])
 
 
@@ -272,6 +294,7 @@ async def root():
             "health": "/health",
             "metadata": "/metadata",
             "predict": "/predict [POST]",
+            "predict_batch": "/predict/batch [POST]",
             "gradcam": "/gradcam [POST]",
             "gradcam_image": "/gradcam/image [POST]",
             "docs": "/docs",
@@ -319,6 +342,46 @@ async def metadata():
     }
 
 
+def classify_pil_image(pil_image: Image.Image) -> Dict[str, Any]:
+    """Run standardized DenseNet-121 inference with calibrated threshold (0.57)."""
+    model = app_state["model"]
+    device = app_state["device"]
+    if model is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Model is not loaded or currently initializing.",
+        )
+
+    input_tensor = preprocess_pil_image(pil_image, DEFAULT_IMAGE_SIZE).to(device)
+    with torch.no_grad():
+        logits = model(input_tensor)
+        probs = torch.softmax(logits, dim=1).cpu().numpy()[0]
+
+    prob_normal = float(probs[0])
+    prob_pneu = float(probs[1])
+
+    if prob_pneu >= CALIBRATED_THRESHOLD:
+        pred_label = "PNEUMONIA"
+        pred_idx = 1
+        conf = prob_pneu
+        risk_tier = "HIGH RISK (URGENT REVIEW)"
+    else:
+        pred_label = "NORMAL"
+        pred_idx = 0
+        conf = prob_normal
+        risk_tier = "STANDARD TRIAGE"
+
+    return {
+        "input_tensor": input_tensor,
+        "prediction": pred_label,
+        "pred_idx": pred_idx,
+        "confidence": conf,
+        "prob_normal": prob_normal,
+        "prob_pneu": prob_pneu,
+        "risk_tier": risk_tier,
+    }
+
+
 @app.post("/predict", response_model=PredictionResponse, summary="Classify Chest Radiograph")
 async def predict(file: UploadFile = File(...)):
     """Accept a chest radiograph and return class prediction, confidence, and triage tier.
@@ -328,77 +391,123 @@ async def predict(file: UploadFile = File(...)):
     t0 = time.perf_counter()
     contents = await file.read()
     pil_image = validate_uploaded_image(file, contents)
-
-    model = app_state["model"]
-    device = app_state["device"]
-    if model is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Model is not loaded or currently initializing.",
-        )
-
-    # Preprocess image
-    input_tensor = preprocess_pil_image(pil_image, DEFAULT_IMAGE_SIZE).to(device)
-
-    with torch.no_grad():
-        logits = model(input_tensor)
-        probs = torch.softmax(logits, dim=1).cpu().numpy()[0]
-
-    prob_normal = float(probs[0])
-    prob_pneu = float(probs[1])
-
-    # Apply calibrated decision threshold: if Pneumonia probability >= 0.57, flag PNEUMONIA
-    if prob_pneu >= CALIBRATED_THRESHOLD:
-        pred_label = "PNEUMONIA"
-        conf = prob_pneu
-        risk_tier = "HIGH RISK (URGENT REVIEW)"
-    else:
-        pred_label = "NORMAL"
-        conf = prob_normal
-        risk_tier = "STANDARD TRIAGE"
-
+    result = classify_pil_image(pil_image)
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
     return PredictionResponse(
         filename=file.filename or "uploaded_xray.jpeg",
-        prediction=pred_label,
-        confidence=round(conf, 4),
-        confidence_percentage=f"{conf * 100.0:.1f}%",
+        prediction=result["prediction"],
+        confidence=round(result["confidence"], 4),
+        confidence_percentage=f"{result['confidence'] * 100.0:.1f}%",
         probabilities=PredictionProbabilities(
-            NORMAL=round(prob_normal, 4),
-            PNEUMONIA=round(prob_pneu, 4),
+            NORMAL=round(result["prob_normal"], 4),
+            PNEUMONIA=round(result["prob_pneu"], 4),
         ),
         calibrated_threshold=CALIBRATED_THRESHOLD,
-        risk_tier=risk_tier,
+        risk_tier=result["risk_tier"],
         inference_time_ms=latency_ms,
+        disclaimer=DISCLAIMER_TEXT,
+    )
+
+
+@app.post("/predict/batch", response_model=BatchPredictionResponse, summary="Batch Triage Multiple Chest Radiographs")
+async def predict_batch(files: List[UploadFile] = File(...)):
+    """Classify up to 20 chest radiographs and return a risk-prioritized triage queue.
+
+    Urgent HIGH RISK (PNEUMONIA) cases are sorted first by descending pneumonia probability.
+    Invalid files are isolated into the `errors` list without failing valid scans in the batch.
+    """
+    if not files:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No files provided for batch triage.",
+        )
+    if len(files) > MAX_BATCH_FILES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Batch size ({len(files)}) exceeds maximum limit of {MAX_BATCH_FILES} radiographs per request.",
+        )
+
+    batch_t0 = time.perf_counter()
+    results: List[PredictionResponse] = []
+    errors: List[BatchErrorItem] = []
+
+    for upload in files:
+        fname = upload.filename or "uploaded_xray.jpeg"
+        item_t0 = time.perf_counter()
+        try:
+            contents = await upload.read()
+            pil_image = validate_uploaded_image(upload, contents)
+            res = classify_pil_image(pil_image)
+            item_ms = round((time.perf_counter() - item_t0) * 1000.0, 2)
+            results.append(
+                PredictionResponse(
+                    filename=fname,
+                    prediction=res["prediction"],
+                    confidence=round(res["confidence"], 4),
+                    confidence_percentage=f"{res['confidence'] * 100.0:.1f}%",
+                    probabilities=PredictionProbabilities(
+                        NORMAL=round(res["prob_normal"], 4),
+                        PNEUMONIA=round(res["prob_pneu"], 4),
+                    ),
+                    calibrated_threshold=CALIBRATED_THRESHOLD,
+                    risk_tier=res["risk_tier"],
+                    inference_time_ms=item_ms,
+                    disclaimer=DISCLAIMER_TEXT,
+                )
+            )
+        except HTTPException as exc:
+            errors.append(BatchErrorItem(filename=fname, error=str(exc.detail)))
+        except Exception as exc:
+            errors.append(BatchErrorItem(filename=fname, error=str(exc)))
+
+    # Sort urgently: PNEUMONIA cases first, then by descending pneumonia probability
+    results.sort(
+        key=lambda item: (item.prediction == "PNEUMONIA", item.probabilities.PNEUMONIA),
+        reverse=True,
+    )
+
+    high_risk_count = sum(1 for item in results if item.prediction == "PNEUMONIA")
+    standard_count = len(results) - high_risk_count
+    total_ms = round((time.perf_counter() - batch_t0) * 1000.0, 2)
+
+    return BatchPredictionResponse(
+        total_files=len(files),
+        processed_count=len(results),
+        failed_count=len(errors),
+        high_risk_count=high_risk_count,
+        standard_triage_count=standard_count,
+        calibrated_threshold=CALIBRATED_THRESHOLD,
+        total_inference_time_ms=total_ms,
+        results=results,
+        errors=errors,
         disclaimer=DISCLAIMER_TEXT,
     )
 
 
 @app.post("/gradcam", response_model=GradCAMResponse, summary="Generate Saliency Heatmap & Overlay")
 async def gradcam(file: UploadFile = File(...)):
-    """Generate Grad-CAM activation heatmap and blended overlay in base64 data URI format."""
+    """Generate Grad-CAM activation heatmap synchronized with calibrated threshold (0.57)."""
     t0 = time.perf_counter()
     contents = await file.read()
     pil_image = validate_uploaded_image(file, contents)
 
     gradcam_engine: GradCAM = app_state["gradcam"]
-    device = app_state["device"]
     if gradcam_engine is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Grad-CAM engine is not initialized.",
         )
 
-    # Standardize image array and tensor
+    # Synchronize target class with the calibrated 0.57 decision boundary
+    clf = classify_pil_image(pil_image)
     img_np = np.array(pil_image.resize(DEFAULT_IMAGE_SIZE))
-    input_tensor = preprocess_pil_image(pil_image, DEFAULT_IMAGE_SIZE).to(device)
 
-    heatmap, pred_idx, conf = gradcam_engine.generate_heatmap(input_tensor)
+    heatmap, _, _ = gradcam_engine.generate_heatmap(
+        clf["input_tensor"],
+        target_class=clf["pred_idx"],
+    )
     overlay = gradcam_engine.overlay_heatmap(img_np, heatmap)
-
-    pred_name = "PNEUMONIA" if pred_idx == 1 else "NORMAL"
-    risk_tier = "HIGH RISK (URGENT REVIEW)" if pred_name == "PNEUMONIA" else "STANDARD TRIAGE"
 
     # Colorize raw heatmap for standalone visualization
     heatmap_uint8 = np.uint8(255 * heatmap)
@@ -412,9 +521,15 @@ async def gradcam(file: UploadFile = File(...)):
 
     return GradCAMResponse(
         filename=file.filename or "uploaded_xray.jpeg",
-        prediction=pred_name,
-        confidence_percentage=f"{conf * 100.0:.1f}%",
-        risk_tier=risk_tier,
+        prediction=clf["prediction"],
+        confidence=round(clf["confidence"], 4),
+        confidence_percentage=f"{clf['confidence'] * 100.0:.1f}%",
+        probabilities=PredictionProbabilities(
+            NORMAL=round(clf["prob_normal"], 4),
+            PNEUMONIA=round(clf["prob_pneu"], 4),
+        ),
+        calibrated_threshold=CALIBRATED_THRESHOLD,
+        risk_tier=clf["risk_tier"],
         heatmap_base64=heatmap_b64,
         overlay_base64=overlay_b64,
         inference_time_ms=latency_ms,
@@ -429,17 +544,19 @@ async def gradcam_image(file: UploadFile = File(...)):
     pil_image = validate_uploaded_image(file, contents)
 
     gradcam_engine: GradCAM = app_state["gradcam"]
-    device = app_state["device"]
     if gradcam_engine is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Grad-CAM engine is not initialized.",
         )
 
+    clf = classify_pil_image(pil_image)
     img_np = np.array(pil_image.resize(DEFAULT_IMAGE_SIZE))
-    input_tensor = preprocess_pil_image(pil_image, DEFAULT_IMAGE_SIZE).to(device)
 
-    heatmap, _, _ = gradcam_engine.generate_heatmap(input_tensor)
+    heatmap, _, _ = gradcam_engine.generate_heatmap(
+        clf["input_tensor"],
+        target_class=clf["pred_idx"],
+    )
     overlay = gradcam_engine.overlay_heatmap(img_np, heatmap)
 
     bgr_overlay = cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR)

@@ -188,6 +188,46 @@
             Standard classifiers threshold at \(p \ge 0.50\). Under Day 14 ROC-PR calibration, Axlero locks the decision boundary at <strong>\(p \ge 0.57\)</strong> on pneumonia probability to maximize pediatric sensitivity, achieving <strong>97.9% recall</strong> on the 624-patient test cohort.
           </p>
         </div>
+
+        <!-- Shift Batch Triage Card -->
+        <div class="batch-card" id="batchCard">
+          <div class="batch-header">
+            <div class="batch-title-wrap">
+              <h4>Ward Batch Triage Queue</h4>
+              <span class="batch-sub">Prioritizes urgent high-risk cases automatically (max 20)</span>
+            </div>
+            <input type="file" id="batchFileInput" accept="image/jpeg,image/png,image/jpg,image/webp" multiple class="file-input-hidden">
+            <button class="btn btn-secondary btn-sm" id="btnBatchUpload">
+              <span>Upload Batch</span>
+            </button>
+          </div>
+          <div class="batch-summary-pills">
+            <span class="queue-pill">Queued: <strong id="queueTotalCount">0</strong></span>
+            <span class="queue-pill urgent">Urgent: <strong id="queueUrgentCount">0</strong></span>
+            <span class="queue-pill normal">Standard: <strong id="queueStandardCount">0</strong></span>
+          </div>
+          <div class="triage-queue-wrap">
+            <table class="triage-queue-table">
+              <thead>
+                <tr>
+                  <th>Radiograph</th>
+                  <th>Decision</th>
+                  <th>P(Pneu)</th>
+                  <th>Latency</th>
+                </tr>
+              </thead>
+              <tbody id="triageQueueBody">
+                <tr class="queue-empty-row">
+                  <td colspan="4">No radiographs logged in this session yet.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="batch-actions-row">
+            <button class="btn btn-outline btn-sm" id="btnExportCsv" disabled>Export Shift CSV</button>
+            <button class="btn btn-outline btn-sm" id="btnClearQueue" disabled>Clear Queue</button>
+          </div>
+        </div>
       </section>
 
       <!-- Right Column: AI Triage Decision & Visual Explainability -->

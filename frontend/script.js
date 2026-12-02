@@ -24,6 +24,7 @@
     lastPrediction: null,
     lastGradcam: null,
     activeViewMode: "overlay",
+    triageQueue: [],
   };
 
   // --- DOM Elements ---
@@ -96,6 +97,16 @@
 
     btnPrintReport: document.getElementById("btnPrintReport"),
     btnDownloadOverlay: document.getElementById("btnDownloadOverlay"),
+
+    // Batch Triage Queue
+    batchFileInput: document.getElementById("batchFileInput"),
+    btnBatchUpload: document.getElementById("btnBatchUpload"),
+    queueTotalCount: document.getElementById("queueTotalCount"),
+    queueUrgentCount: document.getElementById("queueUrgentCount"),
+    queueStandardCount: document.getElementById("queueStandardCount"),
+    triageQueueBody: document.getElementById("triageQueueBody"),
+    btnExportCsv: document.getElementById("btnExportCsv"),
+    btnClearQueue: document.getElementById("btnClearQueue"),
   };
 
   // =========================================================================
@@ -310,6 +321,127 @@
 
     el.probPneumoniaVal.textContent = `${pPneu}%`;
     el.probPneumoniaFill.style.width = `${pPneu}%`;
+
+    addToTriageQueue(data);
+  }
+
+  function addToTriageQueue(item) {
+    state.triageQueue.push({
+      timestamp: new Date().toISOString(),
+      filename: item.filename,
+      prediction: item.prediction,
+      risk_tier: item.risk_tier,
+      prob_pneumonia: item.probabilities.PNEUMONIA,
+      prob_normal: item.probabilities.NORMAL,
+      calibrated_threshold: item.calibrated_threshold,
+      inference_time_ms: item.inference_time_ms,
+    });
+    // Sort urgent PNEUMONIA cases first by descending pneumonia probability
+    state.triageQueue.sort((a, b) => {
+      if (a.prediction !== b.prediction) {
+        return a.prediction === "PNEUMONIA" ? -1 : 1;
+      }
+      return b.prob_pneumonia - a.prob_pneumonia;
+    });
+    renderTriageQueue();
+  }
+
+  function renderTriageQueue() {
+    const queue = state.triageQueue;
+    const urgentCount = queue.filter(q => q.prediction === "PNEUMONIA").length;
+    const standardCount = queue.length - urgentCount;
+
+    if (el.queueTotalCount) el.queueTotalCount.textContent = String(queue.length);
+    if (el.queueUrgentCount) el.queueUrgentCount.textContent = String(urgentCount);
+    if (el.queueStandardCount) el.queueStandardCount.textContent = String(standardCount);
+    if (el.btnExportCsv) el.btnExportCsv.disabled = queue.length === 0;
+    if (el.btnClearQueue) el.btnClearQueue.disabled = queue.length === 0;
+
+    if (!el.triageQueueBody) return;
+    if (queue.length === 0) {
+      el.triageQueueBody.innerHTML = `<tr class="queue-empty-row"><td colspan="4">No radiographs logged in this session yet.</td></tr>`;
+      return;
+    }
+
+    el.triageQueueBody.innerHTML = queue.map(row => {
+      const badgeCls = row.prediction === "PNEUMONIA" ? "pneumonia" : "normal";
+      const pPct = (row.prob_pneumonia * 100).toFixed(1);
+      return `<tr>
+        <td title="${row.filename}">${row.filename}</td>
+        <td><span class="queue-badge ${badgeCls}">${row.prediction}</span></td>
+        <td>${pPct}%</td>
+        <td>${row.inference_time_ms} ms</td>
+      </tr>`;
+    }).join("");
+  }
+
+  async function runBatchTriage(fileList) {
+    if (!fileList || fileList.length === 0) return;
+    if (fileList.length > 20) {
+      alert("Maximum 20 radiographs allowed per batch upload.");
+      return;
+    }
+
+    const formData = new FormData();
+    Array.from(fileList).forEach(f => formData.append("files", f));
+
+    el.btnBatchUpload.disabled = true;
+    try {
+      const resp = await fetch(`${API_BASE_URL}/predict/batch`, {
+        method: "POST",
+        body: formData,
+      });
+      if (!resp.ok) {
+        const errJson = await resp.json().catch(() => ({}));
+        throw new Error(errJson.detail || `Batch triage failed (${resp.status})`);
+      }
+      const batchData = await resp.json();
+      batchData.results.forEach(item => addToTriageQueue(item));
+      if (batchData.errors && batchData.errors.length > 0) {
+        const errNames = batchData.errors.map(e => `${e.filename}: ${e.error}`).join("\n");
+        alert(`Batch completed with ${batchData.failed_count} skipped file(s):\n${errNames}`);
+      }
+    } catch (err) {
+      console.error("[Frontend] Batch triage error:", err);
+      alert(`Batch Triage Error: ${err.message}`);
+    } finally {
+      el.btnBatchUpload.disabled = false;
+      el.batchFileInput.value = "";
+    }
+  }
+
+  function exportQueueCsv() {
+    if (state.triageQueue.length === 0) return;
+    const headers = [
+      "timestamp",
+      "filename",
+      "prediction",
+      "risk_tier",
+      "prob_pneumonia",
+      "prob_normal",
+      "calibrated_threshold",
+      "inference_time_ms",
+    ];
+    const rows = state.triageQueue.map(r => [
+      r.timestamp,
+      `"${String(r.filename).replace(/"/g, '""')}"`,
+      r.prediction,
+      `"${r.risk_tier}"`,
+      r.prob_pneumonia,
+      r.prob_normal,
+      r.calibrated_threshold,
+      r.inference_time_ms,
+    ].join(","));
+    const csvContent = [headers.join(","), ...rows].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `axlero_triage_queue_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   }
 
   async function runGradcam() {
@@ -506,6 +638,25 @@
       link.click();
       document.body.removeChild(link);
     });
+
+    // Batch Triage & CSV Export
+    if (el.btnBatchUpload && el.batchFileInput) {
+      el.btnBatchUpload.addEventListener("click", () => el.batchFileInput.click());
+      el.batchFileInput.addEventListener("change", (e) => {
+        if (e.target.files && e.target.files.length > 0) {
+          runBatchTriage(e.target.files);
+        }
+      });
+    }
+    if (el.btnExportCsv) {
+      el.btnExportCsv.addEventListener("click", exportQueueCsv);
+    }
+    if (el.btnClearQueue) {
+      el.btnClearQueue.addEventListener("click", () => {
+        state.triageQueue = [];
+        renderTriageQueue();
+      });
+    }
   }
 
   // =========================================================================
