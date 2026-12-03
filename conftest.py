@@ -15,6 +15,8 @@ os.environ["OPENBLAS_NUM_THREADS"] = "1"
 os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
 os.environ["NUMEXPR_NUM_THREADS"] = "1"
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+# Permit MLflow local filesystem tracking across MLflow >= 3.x CI environments
+os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
 
 # Ensure repository root is on sys.path
 root_dir = Path(__file__).resolve().parent

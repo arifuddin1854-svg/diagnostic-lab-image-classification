@@ -9,8 +9,10 @@ Tests:
 
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
 import pytest
 
+import src.tracking as tracking_module
 from src.tracking import (
     ExperimentTracker,
     generate_tracking_report,
@@ -76,3 +78,29 @@ def test_generate_tracking_report(dummy_runs):
         assert "MLflow" in content
         assert "ResNet50_Baseline" in content
         assert "DenseNet121_Optimized" in content
+
+
+def test_tracker_falls_back_to_sqlite_when_filestore_rejected():
+    """Verify tracker seamlessly switches to SQLite when MLflow rejects file:// URIs."""
+    if not tracking_module.MLFLOW_AVAILABLE:
+        pytest.skip("MLflow not installed")
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        json_path = Path(tmp_dir) / "fallback_runs.json"
+        orig_set_exp = tracking_module.mlflow.set_experiment
+        calls = []
+
+        def fake_set_experiment(name: str):
+            calls.append(tracking_module.mlflow.get_tracking_uri())
+            if str(tracking_module.mlflow.get_tracking_uri()).startswith("file:"):
+                raise RuntimeError("Filesystem tracking backend is disabled")
+            return orig_set_exp(name)
+
+        with patch.object(tracking_module.mlflow, "set_experiment", side_effect=fake_set_experiment):
+            tracker = ExperimentTracker(experiment_name="fallback_exp", runs_json_path=json_path)
+
+        assert tracker.tracking_uri is not None
+        assert tracker.tracking_uri.startswith("sqlite:///")
+        assert len(calls) == 2
+        # Restore default tracking URI cleanups for other tests
+        tracking_module.mlflow.set_tracking_uri(f"file:///{(tracker.base_dir / 'mlruns').as_posix()}")

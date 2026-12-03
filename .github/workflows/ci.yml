@@ -38,5 +38,6 @@ jobs:
         env:
           OMP_NUM_THREADS: "1"
           KMP_DUPLICATE_LIB_OK: "TRUE"
+          MLFLOW_ALLOW_FILE_STORE: "true"
         run: |
           python -m pytest tests/ -v --tb=short

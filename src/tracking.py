@@ -14,10 +14,14 @@ Implements:
 
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import sys
 import time
 from typing import Any, Dict, List, Optional
+
+# Ensure compatibility with MLflow >= 3.x when using local filesystem tracking
+os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
 
 base_dir = Path(__file__).resolve().parent.parent
 if str(base_dir) not in sys.path:
@@ -48,12 +52,30 @@ class ExperimentTracker:
         self.runs_json_path = runs_json_path or (self.base_dir / "models" / "experiment_runs.json")
         self.active_run: Optional[Dict[str, Any]] = None
         self.mlflow_run = None
+        self.tracking_uri: Optional[str] = None
 
         if MLFLOW_AVAILABLE:
             mlruns_dir = self.base_dir / "mlruns"
             mlruns_dir.mkdir(parents=True, exist_ok=True)
-            mlflow.set_tracking_uri(f"file:///{mlruns_dir.as_posix()}")
-            mlflow.set_experiment(self.experiment_name)
+            db_path = mlruns_dir / "mlflow.db"
+            sqlite_uri = f"sqlite:///{db_path.as_posix()}"
+            file_uri = f"file:///{mlruns_dir.as_posix()}"
+
+            # Prefer filesystem store if permitted, otherwise fall back cleanly to SQLite backend
+            os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
+            try:
+                mlflow.set_tracking_uri(file_uri)
+                mlflow.set_experiment(self.experiment_name)
+                self.tracking_uri = file_uri
+            except Exception as e:
+                print(f"[TRACKER INFO] Filesystem store unavailable ({e}); switching to SQLite backend.")
+                try:
+                    mlflow.set_tracking_uri(sqlite_uri)
+                    mlflow.set_experiment(self.experiment_name)
+                    self.tracking_uri = sqlite_uri
+                except Exception as inner_e:
+                    print(f"[TRACKER WARNING] MLflow tracking disabled for session: {inner_e}")
+                    self.tracking_uri = None
 
     def start_run(
         self,
