@@ -65,6 +65,7 @@
     spinnerDual: document.getElementById("spinnerDual"),
 
     // Results / Triage
+    qualityBadge: document.getElementById("qualityBadge"),
     latencyBadge: document.getElementById("latencyBadge"),
     triageDecisionBox: document.getElementById("triageDecisionBox"),
     triageTitle: document.getElementById("triageTitle"),
@@ -237,6 +238,10 @@
     el.probPneumoniaVal.textContent = "--%";
     el.probPneumoniaFill.style.width = "0%";
     el.latencyBadge.textContent = "Latency: -- ms";
+    if (el.qualityBadge) {
+      el.qualityBadge.className = "quality-badge hidden";
+      el.qualityBadge.textContent = "Quality: --";
+    }
   }
 
   function resetGradcamDisplay() {
@@ -300,6 +305,16 @@
 
   function renderPrediction(data) {
     el.latencyBadge.textContent = `Latency: ${data.inference_time_ms} ms`;
+    if (el.qualityBadge && data.quality_assessment) {
+      const qa = data.quality_assessment;
+      if (qa.quality_status === "OPTIMAL") {
+        el.qualityBadge.className = "quality-badge optimal";
+        el.qualityBadge.textContent = `Quality: OPTIMAL (Contrast ${qa.std_contrast})`;
+      } else {
+        el.qualityBadge.className = "quality-badge suboptimal";
+        el.qualityBadge.textContent = `Quality: ${qa.warnings.join(", ")}`;
+      }
+    }
 
     const isPneumonia = data.prediction === "PNEUMONIA";
     if (isPneumonia) {

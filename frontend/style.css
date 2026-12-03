@@ -1234,6 +1234,33 @@ body {
   gap: 8px;
 }
 
+.triage-header-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.quality-badge {
+  font-size: 0.72rem;
+  font-family: var(--font-mono);
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  font-weight: 600;
+}
+
+.quality-badge.optimal {
+  background: var(--color-normal-bg);
+  border-color: var(--color-normal-border);
+  color: #6ee7b7;
+}
+
+.quality-badge.suboptimal {
+  background: var(--color-warning-bg);
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #fde68a;
+}
+
 /* --- Helpers --- */
 .hidden {
   display: none !important;

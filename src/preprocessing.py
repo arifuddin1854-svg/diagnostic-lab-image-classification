@@ -10,7 +10,7 @@ Implements:
 """
 
 from pathlib import Path
-from typing import Tuple, Union
+from typing import Any, Dict, List, Tuple, Union
 import numpy as np
 from PIL import Image
 import torch
@@ -97,3 +97,38 @@ def preprocess_pil_image(img: Image.Image, image_size: Tuple[int, int] = DEFAULT
     transform = get_eval_transforms(image_size)
     tensor = transform(img.convert("RGB"))
     return tensor.unsqueeze(0)
+
+
+def assess_radiograph_quality(img: Image.Image) -> Dict[str, Any]:
+    """Evaluate technical image quality metrics for clinical radiograph triage.
+
+    Checks native resolution, exposure brightness, dynamic contrast, and aspect ratio.
+    Emits structured diagnostic warnings without blocking emergency triage inference.
+    """
+    width, height = img.size
+    gray_arr = np.asarray(img.convert("L"), dtype=np.float32)
+
+    mean_brightness = float(np.mean(gray_arr))
+    std_contrast = float(np.std(gray_arr))
+    aspect_ratio = float(width / max(height, 1))
+
+    warnings: List[str] = []
+    if min(width, height) < 150:
+        warnings.append("LOW_RESOLUTION")
+    if std_contrast < 18.0:
+        warnings.append("LOW_CONTRAST")
+    if mean_brightness < 30.0:
+        warnings.append("UNDEREXPOSED")
+    elif mean_brightness > 225.0:
+        warnings.append("OVEREXPOSED")
+    if aspect_ratio < 0.5 or aspect_ratio > 2.2:
+        warnings.append("EXTREME_ASPECT_RATIO")
+
+    return {
+        "quality_status": "OPTIMAL" if not warnings else "SUBOPTIMAL",
+        "warnings": warnings,
+        "resolution": [int(width), int(height)],
+        "mean_brightness": round(mean_brightness, 2),
+        "std_contrast": round(std_contrast, 2),
+        "aspect_ratio": round(aspect_ratio, 3),
+    }

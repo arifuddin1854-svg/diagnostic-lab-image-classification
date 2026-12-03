@@ -237,7 +237,10 @@
         <div class="triage-card" id="triageCard">
           <div class="triage-card-header">
             <span class="triage-header-tag">Diagnostic Triage Status</span>
-            <span class="latency-badge" id="latencyBadge">Latency: -- ms</span>
+            <div class="triage-header-badges">
+              <span class="quality-badge hidden" id="qualityBadge">Quality: --</span>
+              <span class="latency-badge" id="latencyBadge">Latency: -- ms</span>
+            </div>
           </div>
 
           <div class="triage-decision-box neutral" id="triageDecisionBox">

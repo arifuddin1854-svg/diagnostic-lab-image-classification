@@ -25,7 +25,7 @@ if str(base_dir) not in sys.path:
     sys.path.insert(0, str(base_dir))
 
 import cv2
-from fastapi import FastAPI, File, HTTPException, UploadFile, status
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -36,7 +36,12 @@ import torch
 
 from src.gradcam import GradCAM
 from src.model import build_model, get_gradcam_target_layer
-from src.preprocessing import DEFAULT_IMAGE_SIZE, load_image, preprocess_pil_image
+from src.preprocessing import (
+    DEFAULT_IMAGE_SIZE,
+    assess_radiograph_quality,
+    load_image,
+    preprocess_pil_image,
+)
 from src.utils import get_device
 
 MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024  # 15 MB
@@ -58,7 +63,56 @@ app_state: Dict[str, Any] = {
     "metadata": {},
     "checkpoint_loaded": False,
     "weights_source": "uninitialized",
+    "metrics": {
+        "total_inferences": 0,
+        "single_predictions": 0,
+        "batch_predictions": 0,
+        "gradcam_requests": 0,
+        "pneumonia_flagged": 0,
+        "normal_flagged": 0,
+        "suboptimal_quality_count": 0,
+        "cumulative_latency_ms": 0.0,
+    },
 }
+
+
+def record_telemetry(
+    kind: str,
+    prediction: str,
+    latency_ms: float,
+    quality_status: str,
+) -> None:
+    """Update operational service metrics in app_state."""
+    metrics = app_state.setdefault(
+        "metrics",
+        {
+            "total_inferences": 0,
+            "single_predictions": 0,
+            "batch_predictions": 0,
+            "gradcam_requests": 0,
+            "pneumonia_flagged": 0,
+            "normal_flagged": 0,
+            "suboptimal_quality_count": 0,
+            "cumulative_latency_ms": 0.0,
+        },
+    )
+    metrics["total_inferences"] += 1
+    if kind == "single":
+        metrics["single_predictions"] += 1
+    elif kind == "batch":
+        metrics["batch_predictions"] += 1
+    elif kind == "gradcam":
+        metrics["gradcam_requests"] += 1
+
+    if prediction == "PNEUMONIA":
+        metrics["pneumonia_flagged"] += 1
+    else:
+        metrics["normal_flagged"] += 1
+
+    if quality_status == "SUBOPTIMAL":
+        metrics["suboptimal_quality_count"] += 1
+
+    metrics["cumulative_latency_ms"] += float(latency_ms)
 
 
 def load_production_model() -> Tuple[torch.nn.Module, GradCAM, torch.device]:
@@ -181,6 +235,28 @@ class HealthResponse(BaseModel):
     version: str = Field(..., examples=["1.0.0"])
 
 
+class QualityAssessment(BaseModel):
+    quality_status: str = Field("OPTIMAL", examples=["OPTIMAL"])
+    warnings: List[str] = Field(default_factory=list, examples=[[]])
+    resolution: List[int] = Field(..., examples=[[1024, 768]])
+    mean_brightness: float = Field(..., examples=[128.5])
+    std_contrast: float = Field(..., examples=[48.2])
+    aspect_ratio: float = Field(..., examples=[1.333])
+
+
+class MetricsResponse(BaseModel):
+    uptime_since: str
+    total_inferences: int
+    single_predictions: int
+    batch_predictions: int
+    gradcam_requests: int
+    pneumonia_flagged: int
+    normal_flagged: int
+    urgent_triage_rate_pct: float
+    suboptimal_quality_count: int
+    avg_latency_ms: float
+
+
 class PredictionProbabilities(BaseModel):
     NORMAL: float = Field(..., examples=[0.038])
     PNEUMONIA: float = Field(..., examples=[0.962])
@@ -194,6 +270,7 @@ class PredictionResponse(BaseModel):
     probabilities: PredictionProbabilities
     calibrated_threshold: float = Field(..., examples=[0.57])
     risk_tier: str = Field(..., examples=["HIGH RISK (URGENT REVIEW)"])
+    quality_assessment: QualityAssessment
     inference_time_ms: float = Field(..., examples=[48.2])
     disclaimer: str = Field(..., examples=[DISCLAIMER_TEXT])
 
@@ -201,11 +278,14 @@ class PredictionResponse(BaseModel):
 class GradCAMResponse(BaseModel):
     filename: str = Field(..., examples=["patient_xray.jpeg"])
     prediction: str = Field(..., examples=["PNEUMONIA"])
+    target_class_explained: str = Field("PNEUMONIA", examples=["PNEUMONIA"])
+    blend_alpha: float = Field(0.45, examples=[0.45])
     confidence: float = Field(..., examples=[0.962])
     confidence_percentage: str = Field(..., examples=["96.2%"])
     probabilities: PredictionProbabilities
     calibrated_threshold: float = Field(..., examples=[0.57])
     risk_tier: str = Field(..., examples=["HIGH RISK (URGENT REVIEW)"])
+    quality_assessment: QualityAssessment
     heatmap_base64: str = Field(..., description="Data URI for raw Grad-CAM activation heatmap")
     overlay_base64: str = Field(..., description="Data URI for superimposed radiograph with heatmap")
     inference_time_ms: float = Field(..., examples=[92.5])
@@ -293,6 +373,7 @@ async def root():
             "dashboard": "/app",
             "health": "/health",
             "metadata": "/metadata",
+            "metrics": "/metrics",
             "predict": "/predict [POST]",
             "predict_batch": "/predict/batch [POST]",
             "gradcam": "/gradcam [POST]",
@@ -342,6 +423,31 @@ async def metadata():
     }
 
 
+@app.get("/metrics", response_model=MetricsResponse, summary="Live Inference & Quality Telemetry")
+async def get_metrics():
+    """Return operational request counters, triage distribution, IQA flags, and average latency."""
+    metrics = app_state.get("metrics", {})
+    total = int(metrics.get("total_inferences", 0))
+    pneu = int(metrics.get("pneumonia_flagged", 0))
+    cum_lat = float(metrics.get("cumulative_latency_ms", 0.0))
+
+    urgent_rate = round((pneu / total) * 100.0, 2) if total > 0 else 0.0
+    avg_lat = round(cum_lat / total, 2) if total > 0 else 0.0
+
+    return MetricsResponse(
+        uptime_since=app_state["start_time"] or datetime.now().isoformat(),
+        total_inferences=total,
+        single_predictions=int(metrics.get("single_predictions", 0)),
+        batch_predictions=int(metrics.get("batch_predictions", 0)),
+        gradcam_requests=int(metrics.get("gradcam_requests", 0)),
+        pneumonia_flagged=pneu,
+        normal_flagged=int(metrics.get("normal_flagged", 0)),
+        urgent_triage_rate_pct=urgent_rate,
+        suboptimal_quality_count=int(metrics.get("suboptimal_quality_count", 0)),
+        avg_latency_ms=avg_lat,
+    )
+
+
 def classify_pil_image(pil_image: Image.Image) -> Dict[str, Any]:
     """Run standardized DenseNet-121 inference with calibrated threshold (0.57)."""
     model = app_state["model"]
@@ -382,6 +488,25 @@ def classify_pil_image(pil_image: Image.Image) -> Dict[str, Any]:
     }
 
 
+def resolve_gradcam_target_index(
+    default_pred_idx: int,
+    target_class: Optional[str],
+) -> Tuple[int, str]:
+    """Resolve explicit query target_class override or fallback to calibrated prediction index."""
+    if target_class is None:
+        return default_pred_idx, ("PNEUMONIA" if default_pred_idx == 1 else "NORMAL")
+
+    normalized = target_class.strip().upper()
+    if normalized == "NORMAL":
+        return 0, "NORMAL"
+    if normalized == "PNEUMONIA":
+        return 1, "PNEUMONIA"
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=f"Invalid target_class '{target_class}'. Allowed values: NORMAL, PNEUMONIA.",
+    )
+
+
 @app.post("/predict", response_model=PredictionResponse, summary="Classify Chest Radiograph")
 async def predict(file: UploadFile = File(...)):
     """Accept a chest radiograph and return class prediction, confidence, and triage tier.
@@ -391,8 +516,11 @@ async def predict(file: UploadFile = File(...)):
     t0 = time.perf_counter()
     contents = await file.read()
     pil_image = validate_uploaded_image(file, contents)
+    quality_dict = assess_radiograph_quality(pil_image)
     result = classify_pil_image(pil_image)
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    record_telemetry("single", result["prediction"], latency_ms, quality_dict["quality_status"])
 
     return PredictionResponse(
         filename=file.filename or "uploaded_xray.jpeg",
@@ -405,6 +533,7 @@ async def predict(file: UploadFile = File(...)):
         ),
         calibrated_threshold=CALIBRATED_THRESHOLD,
         risk_tier=result["risk_tier"],
+        quality_assessment=QualityAssessment(**quality_dict),
         inference_time_ms=latency_ms,
         disclaimer=DISCLAIMER_TEXT,
     )
@@ -438,8 +567,10 @@ async def predict_batch(files: List[UploadFile] = File(...)):
         try:
             contents = await upload.read()
             pil_image = validate_uploaded_image(upload, contents)
+            quality_dict = assess_radiograph_quality(pil_image)
             res = classify_pil_image(pil_image)
             item_ms = round((time.perf_counter() - item_t0) * 1000.0, 2)
+            record_telemetry("batch", res["prediction"], item_ms, quality_dict["quality_status"])
             results.append(
                 PredictionResponse(
                     filename=fname,
@@ -452,6 +583,7 @@ async def predict_batch(files: List[UploadFile] = File(...)):
                     ),
                     calibrated_threshold=CALIBRATED_THRESHOLD,
                     risk_tier=res["risk_tier"],
+                    quality_assessment=QualityAssessment(**quality_dict),
                     inference_time_ms=item_ms,
                     disclaimer=DISCLAIMER_TEXT,
                 )
@@ -486,7 +618,11 @@ async def predict_batch(files: List[UploadFile] = File(...)):
 
 
 @app.post("/gradcam", response_model=GradCAMResponse, summary="Generate Saliency Heatmap & Overlay")
-async def gradcam(file: UploadFile = File(...)):
+async def gradcam(
+    file: UploadFile = File(...),
+    alpha: float = Query(0.45, ge=0.0, le=1.0, description="Blend intensity for Grad-CAM overlay"),
+    target_class: Optional[str] = Query(None, description="Optional class override: NORMAL or PNEUMONIA"),
+):
     """Generate Grad-CAM activation heatmap synchronized with calibrated threshold (0.57)."""
     t0 = time.perf_counter()
     contents = await file.read()
@@ -499,15 +635,18 @@ async def gradcam(file: UploadFile = File(...)):
             detail="Grad-CAM engine is not initialized.",
         )
 
-    # Synchronize target class with the calibrated 0.57 decision boundary
+    quality_dict = assess_radiograph_quality(pil_image)
+    # Synchronize default target class with the calibrated 0.57 decision boundary
     clf = classify_pil_image(pil_image)
+    explained_idx, explained_name = resolve_gradcam_target_index(clf["pred_idx"], target_class)
+
     img_np = np.array(pil_image.resize(DEFAULT_IMAGE_SIZE))
 
     heatmap, _, _ = gradcam_engine.generate_heatmap(
         clf["input_tensor"],
-        target_class=clf["pred_idx"],
+        target_class=explained_idx,
     )
-    overlay = gradcam_engine.overlay_heatmap(img_np, heatmap)
+    overlay = gradcam_engine.overlay_heatmap(img_np, heatmap, alpha=alpha)
 
     # Colorize raw heatmap for standalone visualization
     heatmap_uint8 = np.uint8(255 * heatmap)
@@ -518,10 +657,13 @@ async def gradcam(file: UploadFile = File(...)):
     overlay_b64 = image_array_to_base64(overlay)
 
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    record_telemetry("gradcam", clf["prediction"], latency_ms, quality_dict["quality_status"])
 
     return GradCAMResponse(
         filename=file.filename or "uploaded_xray.jpeg",
         prediction=clf["prediction"],
+        target_class_explained=explained_name,
+        blend_alpha=alpha,
         confidence=round(clf["confidence"], 4),
         confidence_percentage=f"{clf['confidence'] * 100.0:.1f}%",
         probabilities=PredictionProbabilities(
@@ -530,6 +672,7 @@ async def gradcam(file: UploadFile = File(...)):
         ),
         calibrated_threshold=CALIBRATED_THRESHOLD,
         risk_tier=clf["risk_tier"],
+        quality_assessment=QualityAssessment(**quality_dict),
         heatmap_base64=heatmap_b64,
         overlay_base64=overlay_b64,
         inference_time_ms=latency_ms,
@@ -538,7 +681,11 @@ async def gradcam(file: UploadFile = File(...)):
 
 
 @app.post("/gradcam/image", summary="Stream Raw Grad-CAM Overlay PNG")
-async def gradcam_image(file: UploadFile = File(...)):
+async def gradcam_image(
+    file: UploadFile = File(...),
+    alpha: float = Query(0.45, ge=0.0, le=1.0, description="Blend intensity for Grad-CAM overlay"),
+    target_class: Optional[str] = Query(None, description="Optional class override: NORMAL or PNEUMONIA"),
+):
     """Return raw PNG binary streaming response of the superimposed Grad-CAM radiograph."""
     contents = await file.read()
     pil_image = validate_uploaded_image(file, contents)
@@ -551,13 +698,14 @@ async def gradcam_image(file: UploadFile = File(...)):
         )
 
     clf = classify_pil_image(pil_image)
+    explained_idx, _ = resolve_gradcam_target_index(clf["pred_idx"], target_class)
     img_np = np.array(pil_image.resize(DEFAULT_IMAGE_SIZE))
 
     heatmap, _, _ = gradcam_engine.generate_heatmap(
         clf["input_tensor"],
-        target_class=clf["pred_idx"],
+        target_class=explained_idx,
     )
-    overlay = gradcam_engine.overlay_heatmap(img_np, heatmap)
+    overlay = gradcam_engine.overlay_heatmap(img_np, heatmap, alpha=alpha)
 
     bgr_overlay = cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR)
     success, buffer = cv2.imencode(".png", bgr_overlay)
