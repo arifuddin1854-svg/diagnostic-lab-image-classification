@@ -320,8 +320,18 @@
 
           <!-- Interactive Opacity Slider for Overlay -->
           <div class="slider-control" id="sliderControl">
-            <label for="opacitySlider">Heatmap Blend Intensity: <span id="opacityLabel">65%</span></label>
-            <input type="range" id="opacitySlider" min="0" max="100" value="65" class="range-slider">
+            <div class="slider-left">
+              <label for="opacitySlider">Heatmap Blend Intensity: <span id="opacityLabel">65%</span></label>
+              <input type="range" id="opacitySlider" min="0" max="100" value="65" class="range-slider">
+            </div>
+            <div class="target-class-control">
+              <label for="gradcamTargetSelect">Saliency Target:</label>
+              <select id="gradcamTargetSelect" class="target-select">
+                <option value="">Calibrated Decision (0.57)</option>
+                <option value="PNEUMONIA">Force PNEUMONIA Map</option>
+                <option value="NORMAL">Force NORMAL Map</option>
+              </select>
+            </div>
           </div>
 
           <!-- Visualizer Display Area -->
@@ -424,6 +434,10 @@
               <tr><td>Input Standardization:</td><td>ImageNet Normalization (Mean: [0.485, 0.456, 0.406], Std: [0.229, 0.224, 0.225])</td></tr>
               <tr><td>Inference Framework:</td><td>PyTorch 2.6.0+cu124 / Torchvision 0.21.0</td></tr>
               <tr><td>API Architecture:</td><td>FastAPI 0.115 / Starlette / Uvicorn (REST)</td></tr>
+              <tr><td>Active Weights Provenance:</td><td><code id="specWeightsSource">--</code></td></tr>
+              <tr><td>Session Inferences Logged:</td><td><strong id="specTotalInferences">0</strong> (<span id="specUrgentRate">0%</span> urgent rate)</td></tr>
+              <tr><td>Average API Latency:</td><td><strong id="specAvgLatency">-- ms</strong></td></tr>
+              <tr><td>Suboptimal IQA Alerts:</td><td><strong id="specSuboptimalIqa">0</strong></td></tr>
             </tbody>
           </table>
         </div>

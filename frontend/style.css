@@ -846,11 +846,41 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
   padding: 8px 14px;
   border-radius: var(--radius-sm);
   font-size: 0.78rem;
+}
+
+.slider-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.target-class-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.target-select {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 4px 8px;
+  font-size: 0.76rem;
+  font-family: var(--font-sans);
+  cursor: pointer;
+}
+
+.target-select:focus {
+  outline: none;
+  border-color: var(--color-brand);
 }
 
 .slider-control label {

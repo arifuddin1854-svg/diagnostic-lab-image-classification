@@ -82,6 +82,14 @@
     tabButtons: document.querySelectorAll(".tab-btn"),
     opacitySlider: document.getElementById("opacitySlider"),
     opacityLabel: document.getElementById("opacityLabel"),
+    gradcamTargetSelect: document.getElementById("gradcamTargetSelect"),
+
+    // Live Telemetry Modal Fields
+    specWeightsSource: document.getElementById("specWeightsSource"),
+    specTotalInferences: document.getElementById("specTotalInferences"),
+    specUrgentRate: document.getElementById("specUrgentRate"),
+    specAvgLatency: document.getElementById("specAvgLatency"),
+    specSuboptimalIqa: document.getElementById("specSuboptimalIqa"),
 
     viewOverlay: document.getElementById("viewOverlay"),
     viewSideBySide: document.getElementById("viewSideBySide"),
@@ -141,9 +149,26 @@
       const resp = await fetch(`${API_BASE_URL}/metadata`);
       if (resp.ok) {
         state.modelMetadata = await resp.json();
+        if (el.specWeightsSource && state.modelMetadata.weights_source) {
+          el.specWeightsSource.textContent = state.modelMetadata.weights_source;
+        }
       }
     } catch (err) {
       console.warn("[Frontend] Failed to fetch model metadata:", err);
+    }
+  }
+
+  async function fetchLiveMetrics() {
+    try {
+      const resp = await fetch(`${API_BASE_URL}/metrics`);
+      if (!resp.ok) return;
+      const m = await resp.json();
+      if (el.specTotalInferences) el.specTotalInferences.textContent = String(m.total_inferences);
+      if (el.specUrgentRate) el.specUrgentRate.textContent = `${m.urgent_triage_rate_pct}%`;
+      if (el.specAvgLatency) el.specAvgLatency.textContent = `${m.avg_latency_ms} ms`;
+      if (el.specSuboptimalIqa) el.specSuboptimalIqa.textContent = String(m.suboptimal_quality_count);
+    } catch (err) {
+      console.warn("[Frontend] Failed to fetch live metrics:", err);
     }
   }
 
@@ -465,8 +490,15 @@
     const formData = new FormData();
     formData.append("file", state.currentFile);
 
+    const params = new URLSearchParams();
+    if (el.gradcamTargetSelect && el.gradcamTargetSelect.value) {
+      params.set("target_class", el.gradcamTargetSelect.value);
+    }
+    const qs = params.toString();
+    const url = qs ? `${API_BASE_URL}/gradcam?${qs}` : `${API_BASE_URL}/gradcam`;
+
     try {
-      const resp = await fetch(`${API_BASE_URL}/gradcam`, {
+      const resp = await fetch(url, {
         method: "POST",
         body: formData,
       });
@@ -536,7 +568,7 @@
     el.viewSideBySide.classList.toggle("hidden", mode !== "sideBySide");
     el.viewHeatmap.classList.toggle("hidden", mode !== "heatmap");
 
-    // Opacity slider only applies to blended overlay mode
+    // Hide only the opacity slider group outside overlay mode; keep target class selector active
     el.opacitySlider.parentElement.style.display = (mode === "overlay") ? "flex" : "none";
   }
 
@@ -624,8 +656,19 @@
       });
     });
 
-    // Metadata Modal
+    // Counterfactual target class override re-run
+    if (el.gradcamTargetSelect) {
+      el.gradcamTargetSelect.addEventListener("change", () => {
+        if (state.currentFile && state.lastGradcam) {
+          runGradcam();
+        }
+      });
+    }
+
+    // Metadata Modal + live telemetry refresh
     el.btnOpenMetadata.addEventListener("click", () => {
+      fetchModelMetadata();
+      fetchLiveMetrics();
       el.metadataModal.classList.remove("hidden");
     });
     [el.btnCloseMetadata, el.btnDismissModal].forEach(btn => {
