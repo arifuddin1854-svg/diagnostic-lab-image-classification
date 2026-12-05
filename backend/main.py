@@ -48,6 +48,7 @@ MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024  # 15 MB
 MAX_BATCH_FILES = 20
 ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/jpg", "image/webp"]
 CALIBRATED_THRESHOLD = 0.57
+BORDERLINE_MARGIN = 0.08
 DISCLAIMER_TEXT = (
     "Educational & Research Prototype: This AI diagnostic tool is not FDA-cleared "
     "or CE-marked for autonomous medical diagnosis. All predictions and Grad-CAM heatmaps "
@@ -270,6 +271,12 @@ class PredictionResponse(BaseModel):
     probabilities: PredictionProbabilities
     calibrated_threshold: float = Field(..., examples=[0.57])
     risk_tier: str = Field(..., examples=["HIGH RISK (URGENT REVIEW)"])
+    borderline_flag: bool = Field(False, examples=[False])
+    distance_from_threshold: float = Field(0.0, examples=[0.392])
+    clinical_advisory: str = Field(
+        "Standard calibrated triage protocol.",
+        examples=["High-confidence triage classification."],
+    )
     quality_assessment: QualityAssessment
     inference_time_ms: float = Field(..., examples=[48.2])
     disclaimer: str = Field(..., examples=[DISCLAIMER_TEXT])
@@ -285,6 +292,12 @@ class GradCAMResponse(BaseModel):
     probabilities: PredictionProbabilities
     calibrated_threshold: float = Field(..., examples=[0.57])
     risk_tier: str = Field(..., examples=["HIGH RISK (URGENT REVIEW)"])
+    borderline_flag: bool = Field(False, examples=[False])
+    distance_from_threshold: float = Field(0.0, examples=[0.392])
+    clinical_advisory: str = Field(
+        "Standard calibrated triage protocol.",
+        examples=["High-confidence triage classification."],
+    )
     quality_assessment: QualityAssessment
     heatmap_base64: str = Field(..., description="Data URI for raw Grad-CAM activation heatmap")
     overlay_base64: str = Field(..., description="Data URI for superimposed radiograph with heatmap")
@@ -378,6 +391,7 @@ async def root():
             "predict_batch": "/predict/batch [POST]",
             "gradcam": "/gradcam [POST]",
             "gradcam_image": "/gradcam/image [POST]",
+            "report_clinical": "/report/clinical [POST]",
             "docs": "/docs",
         },
         "disclaimer": DISCLAIMER_TEXT,
@@ -448,8 +462,30 @@ async def get_metrics():
     )
 
 
-def classify_pil_image(pil_image: Image.Image) -> Dict[str, Any]:
-    """Run standardized DenseNet-121 inference with calibrated threshold (0.57)."""
+def compute_uncertainty_advisory(
+    prob_pneu: float,
+    threshold: float = CALIBRATED_THRESHOLD,
+) -> Tuple[bool, float, str]:
+    """Compute distance from decision boundary and flag borderline uncertainty cases."""
+    distance = round(abs(prob_pneu - threshold), 4)
+    is_borderline = distance <= BORDERLINE_MARGIN
+    if is_borderline:
+        advisory = (
+            f"BORDERLINE CONFIDENCE (margin {distance:.3f} <= {BORDERLINE_MARGIN:.2f} "
+            f"from cutoff {threshold:.2f}) — Radiologist double-read recommended."
+        )
+    elif prob_pneu >= threshold:
+        advisory = "High-confidence positive flag — prioritize for pediatric clinical review."
+    else:
+        advisory = "High-confidence standard triage — correlate with clinical symptoms."
+    return is_borderline, distance, advisory
+
+
+def classify_pil_image(
+    pil_image: Image.Image,
+    threshold: float = CALIBRATED_THRESHOLD,
+) -> Dict[str, Any]:
+    """Run standardized DenseNet-121 inference with calibrated threshold."""
     model = app_state["model"]
     device = app_state["device"]
     if model is None:
@@ -466,7 +502,7 @@ def classify_pil_image(pil_image: Image.Image) -> Dict[str, Any]:
     prob_normal = float(probs[0])
     prob_pneu = float(probs[1])
 
-    if prob_pneu >= CALIBRATED_THRESHOLD:
+    if prob_pneu >= threshold:
         pred_label = "PNEUMONIA"
         pred_idx = 1
         conf = prob_pneu
@@ -477,6 +513,8 @@ def classify_pil_image(pil_image: Image.Image) -> Dict[str, Any]:
         conf = prob_normal
         risk_tier = "STANDARD TRIAGE"
 
+    borderline_flag, dist, advisory = compute_uncertainty_advisory(prob_pneu, threshold)
+
     return {
         "input_tensor": input_tensor,
         "prediction": pred_label,
@@ -485,6 +523,9 @@ def classify_pil_image(pil_image: Image.Image) -> Dict[str, Any]:
         "prob_normal": prob_normal,
         "prob_pneu": prob_pneu,
         "risk_tier": risk_tier,
+        "borderline_flag": borderline_flag,
+        "distance_from_threshold": dist,
+        "clinical_advisory": advisory,
     }
 
 
@@ -508,18 +549,22 @@ def resolve_gradcam_target_index(
 
 
 @app.post("/predict", response_model=PredictionResponse, summary="Classify Chest Radiograph")
-async def predict(file: UploadFile = File(...)):
+async def predict(
+    file: UploadFile = File(...),
+    threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
+):
     """Accept a chest radiograph and return class prediction, confidence, and triage tier.
 
-    Uses calibrated threshold (0.57) to guarantee clinical sensitivity on Pneumonia.
+    Uses calibrated threshold (default 0.57) to guarantee clinical sensitivity on Pneumonia.
     """
     t0 = time.perf_counter()
     contents = await file.read()
     pil_image = validate_uploaded_image(file, contents)
     quality_dict = assess_radiograph_quality(pil_image)
-    result = classify_pil_image(pil_image)
+    result = classify_pil_image(pil_image, threshold=threshold)
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
+    borderline_flag, dist, advisory = compute_uncertainty_advisory(result["prob_pneu"], threshold)
     record_telemetry("single", result["prediction"], latency_ms, quality_dict["quality_status"])
 
     return PredictionResponse(
@@ -531,8 +576,11 @@ async def predict(file: UploadFile = File(...)):
             NORMAL=round(result["prob_normal"], 4),
             PNEUMONIA=round(result["prob_pneu"], 4),
         ),
-        calibrated_threshold=CALIBRATED_THRESHOLD,
+        calibrated_threshold=threshold,
         risk_tier=result["risk_tier"],
+        borderline_flag=bool(result.get("borderline_flag", borderline_flag)),
+        distance_from_threshold=float(result.get("distance_from_threshold", dist)),
+        clinical_advisory=str(result.get("clinical_advisory", advisory)),
         quality_assessment=QualityAssessment(**quality_dict),
         inference_time_ms=latency_ms,
         disclaimer=DISCLAIMER_TEXT,
@@ -540,7 +588,10 @@ async def predict(file: UploadFile = File(...)):
 
 
 @app.post("/predict/batch", response_model=BatchPredictionResponse, summary="Batch Triage Multiple Chest Radiographs")
-async def predict_batch(files: List[UploadFile] = File(...)):
+async def predict_batch(
+    files: List[UploadFile] = File(...),
+    threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
+):
     """Classify up to 20 chest radiographs and return a risk-prioritized triage queue.
 
     Urgent HIGH RISK (PNEUMONIA) cases are sorted first by descending pneumonia probability.
@@ -568,8 +619,9 @@ async def predict_batch(files: List[UploadFile] = File(...)):
             contents = await upload.read()
             pil_image = validate_uploaded_image(upload, contents)
             quality_dict = assess_radiograph_quality(pil_image)
-            res = classify_pil_image(pil_image)
+            res = classify_pil_image(pil_image, threshold=threshold)
             item_ms = round((time.perf_counter() - item_t0) * 1000.0, 2)
+            borderline_flag, dist, advisory = compute_uncertainty_advisory(res["prob_pneu"], threshold)
             record_telemetry("batch", res["prediction"], item_ms, quality_dict["quality_status"])
             results.append(
                 PredictionResponse(
@@ -581,8 +633,11 @@ async def predict_batch(files: List[UploadFile] = File(...)):
                         NORMAL=round(res["prob_normal"], 4),
                         PNEUMONIA=round(res["prob_pneu"], 4),
                     ),
-                    calibrated_threshold=CALIBRATED_THRESHOLD,
+                    calibrated_threshold=threshold,
                     risk_tier=res["risk_tier"],
+                    borderline_flag=bool(res.get("borderline_flag", borderline_flag)),
+                    distance_from_threshold=float(res.get("distance_from_threshold", dist)),
+                    clinical_advisory=str(res.get("clinical_advisory", advisory)),
                     quality_assessment=QualityAssessment(**quality_dict),
                     inference_time_ms=item_ms,
                     disclaimer=DISCLAIMER_TEXT,
@@ -609,7 +664,7 @@ async def predict_batch(files: List[UploadFile] = File(...)):
         failed_count=len(errors),
         high_risk_count=high_risk_count,
         standard_triage_count=standard_count,
-        calibrated_threshold=CALIBRATED_THRESHOLD,
+        calibrated_threshold=threshold,
         total_inference_time_ms=total_ms,
         results=results,
         errors=errors,
@@ -622,8 +677,9 @@ async def gradcam(
     file: UploadFile = File(...),
     alpha: float = Query(0.45, ge=0.0, le=1.0, description="Blend intensity for Grad-CAM overlay"),
     target_class: Optional[str] = Query(None, description="Optional class override: NORMAL or PNEUMONIA"),
+    threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
 ):
-    """Generate Grad-CAM activation heatmap synchronized with calibrated threshold (0.57)."""
+    """Generate Grad-CAM activation heatmap synchronized with calibrated threshold."""
     t0 = time.perf_counter()
     contents = await file.read()
     pil_image = validate_uploaded_image(file, contents)
@@ -636,8 +692,8 @@ async def gradcam(
         )
 
     quality_dict = assess_radiograph_quality(pil_image)
-    # Synchronize default target class with the calibrated 0.57 decision boundary
-    clf = classify_pil_image(pil_image)
+    # Synchronize default target class with calibrated decision boundary
+    clf = classify_pil_image(pil_image, threshold=threshold)
     explained_idx, explained_name = resolve_gradcam_target_index(clf["pred_idx"], target_class)
 
     img_np = np.array(pil_image.resize(DEFAULT_IMAGE_SIZE))
@@ -657,6 +713,7 @@ async def gradcam(
     overlay_b64 = image_array_to_base64(overlay)
 
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    borderline_flag, dist, advisory = compute_uncertainty_advisory(clf["prob_pneu"], threshold)
     record_telemetry("gradcam", clf["prediction"], latency_ms, quality_dict["quality_status"])
 
     return GradCAMResponse(
@@ -670,8 +727,11 @@ async def gradcam(
             NORMAL=round(clf["prob_normal"], 4),
             PNEUMONIA=round(clf["prob_pneu"], 4),
         ),
-        calibrated_threshold=CALIBRATED_THRESHOLD,
+        calibrated_threshold=threshold,
         risk_tier=clf["risk_tier"],
+        borderline_flag=bool(clf.get("borderline_flag", borderline_flag)),
+        distance_from_threshold=float(clf.get("distance_from_threshold", dist)),
+        clinical_advisory=str(clf.get("clinical_advisory", advisory)),
         quality_assessment=QualityAssessment(**quality_dict),
         heatmap_base64=heatmap_b64,
         overlay_base64=overlay_b64,
@@ -685,6 +745,7 @@ async def gradcam_image(
     file: UploadFile = File(...),
     alpha: float = Query(0.45, ge=0.0, le=1.0, description="Blend intensity for Grad-CAM overlay"),
     target_class: Optional[str] = Query(None, description="Optional class override: NORMAL or PNEUMONIA"),
+    threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
 ):
     """Return raw PNG binary streaming response of the superimposed Grad-CAM radiograph."""
     contents = await file.read()
@@ -697,7 +758,7 @@ async def gradcam_image(
             detail="Grad-CAM engine is not initialized.",
         )
 
-    clf = classify_pil_image(pil_image)
+    clf = classify_pil_image(pil_image, threshold=threshold)
     explained_idx, _ = resolve_gradcam_target_index(clf["pred_idx"], target_class)
     img_np = np.array(pil_image.resize(DEFAULT_IMAGE_SIZE))
 
@@ -716,6 +777,82 @@ async def gradcam_image(
         io.BytesIO(buffer.tobytes()),
         media_type="image/png",
         headers={"Content-Disposition": f"inline; filename=gradcam_{file.filename or 'overlay.png'}"},
+    )
+
+
+@app.post("/report/clinical", summary="Export Complete Clinical Case Audit JSON")
+async def export_clinical_report(
+    file: UploadFile = File(...),
+    threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
+):
+    """Generate a structured, downloadable JSON clinical audit report with IQA and Grad-CAM."""
+    t0 = time.perf_counter()
+    contents = await file.read()
+    pil_image = validate_uploaded_image(file, contents)
+
+    gradcam_engine: GradCAM = app_state["gradcam"]
+    if gradcam_engine is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Grad-CAM engine is not initialized.",
+        )
+
+    quality_dict = assess_radiograph_quality(pil_image)
+    clf = classify_pil_image(pil_image, threshold=threshold)
+    img_np = np.array(pil_image.resize(DEFAULT_IMAGE_SIZE))
+
+    heatmap, _, _ = gradcam_engine.generate_heatmap(
+        clf["input_tensor"],
+        target_class=clf["pred_idx"],
+    )
+    overlay = gradcam_engine.overlay_heatmap(img_np, heatmap, alpha=0.45)
+
+    heatmap_uint8 = np.uint8(255 * heatmap)
+    heatmap_color_rgb = cv2.cvtColor(cv2.applyColorMap(heatmap_uint8, cv2.COLORMAP_JET), cv2.COLOR_BGR2RGB)
+    borderline_flag, dist, advisory = compute_uncertainty_advisory(clf["prob_pneu"], threshold)
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    audit_payload = {
+        "report_version": "1.0.0",
+        "generated_at": datetime.now().isoformat(),
+        "patient_scan": {
+            "filename": file.filename or "uploaded_xray.jpeg",
+            "quality_assessment": quality_dict,
+        },
+        "model_provenance": {
+            "architecture": "DenseNet-121",
+            "weights_source": str(app_state.get("weights_source", "uninitialized")),
+            "checkpoint_loaded": bool(app_state.get("checkpoint_loaded", False)),
+            "compute_device": str(app_state.get("device") or "cpu"),
+        },
+        "triage_decision": {
+            "prediction": clf["prediction"],
+            "risk_tier": clf["risk_tier"],
+            "confidence": round(clf["confidence"], 4),
+            "confidence_percentage": f"{clf['confidence'] * 100.0:.1f}%",
+            "probabilities": {
+                "NORMAL": round(clf["prob_normal"], 4),
+                "PNEUMONIA": round(clf["prob_pneu"], 4),
+            },
+            "calibrated_threshold": threshold,
+            "borderline_flag": bool(clf.get("borderline_flag", borderline_flag)),
+            "distance_from_threshold": float(clf.get("distance_from_threshold", dist)),
+            "clinical_advisory": str(clf.get("clinical_advisory", advisory)),
+        },
+        "explainability": {
+            "method": "Grad-CAM",
+            "target_layer": "backbone.features.denseblock4.denselayer16",
+            "heatmap_base64": image_array_to_base64(heatmap_color_rgb),
+            "overlay_base64": image_array_to_base64(overlay),
+        },
+        "inference_time_ms": latency_ms,
+        "disclaimer": DISCLAIMER_TEXT,
+    }
+
+    stem = Path(file.filename or "radiograph").stem
+    return JSONResponse(
+        content=audit_payload,
+        headers={"Content-Disposition": f"attachment; filename=clinical_audit_{stem}.json"},
     )
 
 

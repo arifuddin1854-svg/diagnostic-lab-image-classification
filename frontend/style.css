@@ -1291,6 +1291,16 @@ body {
   color: #fde68a;
 }
 
+.borderline-banner {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  color: #fde68a;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
 /* --- Helpers --- */
 .hidden {
   display: none !important;

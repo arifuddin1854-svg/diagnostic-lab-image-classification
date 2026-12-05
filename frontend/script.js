@@ -68,6 +68,8 @@
     qualityBadge: document.getElementById("qualityBadge"),
     latencyBadge: document.getElementById("latencyBadge"),
     triageDecisionBox: document.getElementById("triageDecisionBox"),
+    borderlineBanner: document.getElementById("borderlineBanner"),
+    borderlineText: document.getElementById("borderlineText"),
     triageTitle: document.getElementById("triageTitle"),
     triageRiskTier: document.getElementById("triageRiskTier"),
     probNormalVal: document.getElementById("probNormalVal"),
@@ -105,6 +107,7 @@
     rawHeatmapImage: document.getElementById("rawHeatmapImage"),
 
     btnPrintReport: document.getElementById("btnPrintReport"),
+    btnDownloadCaseJson: document.getElementById("btnDownloadCaseJson"),
     btnDownloadOverlay: document.getElementById("btnDownloadOverlay"),
 
     // Batch Triage Queue
@@ -267,6 +270,12 @@
       el.qualityBadge.className = "quality-badge hidden";
       el.qualityBadge.textContent = "Quality: --";
     }
+    if (el.borderlineBanner) {
+      el.borderlineBanner.classList.add("hidden");
+    }
+    if (el.btnDownloadCaseJson) {
+      el.btnDownloadCaseJson.disabled = true;
+    }
   }
 
   function resetGradcamDisplay() {
@@ -361,6 +370,18 @@
 
     el.probPneumoniaVal.textContent = `${pPneu}%`;
     el.probPneumoniaFill.style.width = `${pPneu}%`;
+
+    if (el.borderlineBanner && el.borderlineText) {
+      if (data.borderline_flag) {
+        el.borderlineText.textContent = data.clinical_advisory || "Probability near decision boundary; double-read recommended.";
+        el.borderlineBanner.classList.remove("hidden");
+      } else {
+        el.borderlineBanner.classList.add("hidden");
+      }
+    }
+    if (el.btnDownloadCaseJson) {
+      el.btnDownloadCaseJson.disabled = false;
+    }
 
     addToTriageQueue(data);
   }
@@ -696,6 +717,30 @@
       link.click();
       document.body.removeChild(link);
     });
+
+    if (el.btnDownloadCaseJson) {
+      el.btnDownloadCaseJson.addEventListener("click", () => {
+        if (!state.lastPrediction) return;
+        const payload = {
+          generated_at: new Date().toISOString(),
+          triage_decision: state.lastPrediction,
+          explainability_summary: state.lastGradcam ? {
+            target_class_explained: state.lastGradcam.target_class_explained,
+            blend_alpha: state.lastGradcam.blend_alpha,
+            inference_time_ms: state.lastGradcam.inference_time_ms,
+          } : null,
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `clinical_audit_${state.lastPrediction.filename || 'case'}.json`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      });
+    }
 
     // Batch Triage & CSV Export
     if (el.btnBatchUpload && el.batchFileInput) {

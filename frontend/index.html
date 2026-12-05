@@ -257,6 +257,12 @@
             </div>
           </div>
 
+          <!-- Borderline Uncertainty Advisory Banner -->
+          <div class="borderline-banner hidden" id="borderlineBanner">
+            <strong>Borderline Margin Review:</strong>
+            <span id="borderlineText">Probability is close to the 0.57 cutoff; pediatric double-read recommended.</span>
+          </div>
+
           <!-- Confidence & Probability Distribution -->
           <div class="distribution-grid">
             <!-- Normal Distribution Row -->
@@ -398,6 +404,9 @@
                 <rect x="6" y="14" width="12" height="8"></rect>
               </svg>
               <span>Print Clinical Triage Slip</span>
+            </button>
+            <button class="btn btn-outline" id="btnDownloadCaseJson" disabled>
+              <span>Download Audit Report (JSON)</span>
             </button>
             <button class="btn btn-outline" id="btnDownloadOverlay" disabled>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
