@@ -25,6 +25,8 @@
     lastGradcam: null,
     activeViewMode: "overlay",
     triageQueue: [],
+    queuedFiles: {},
+    operatingThreshold: 0.57,
   };
 
   // --- DOM Elements ---
@@ -119,6 +121,11 @@
     triageQueueBody: document.getElementById("triageQueueBody"),
     btnExportCsv: document.getElementById("btnExportCsv"),
     btnClearQueue: document.getElementById("btnClearQueue"),
+
+    // Threshold Simulation Control
+    thresholdSlider: document.getElementById("thresholdSlider"),
+    thresholdValueDisplay: document.getElementById("thresholdValueDisplay"),
+    btnResetThreshold: document.getElementById("btnResetThreshold"),
   };
 
   // =========================================================================
@@ -316,7 +323,8 @@
     formData.append("file", state.currentFile);
 
     try {
-      const resp = await fetch(`${API_BASE_URL}/predict`, {
+      const qs = new URLSearchParams({ threshold: state.operatingThreshold.toFixed(2) });
+      const resp = await fetch(`${API_BASE_URL}/predict?${qs.toString()}`, {
         method: "POST",
         body: formData,
       });
@@ -383,13 +391,19 @@
       el.btnDownloadCaseJson.disabled = false;
     }
 
-    addToTriageQueue(data);
+    addToTriageQueue(data, state.currentFile);
   }
 
-  function addToTriageQueue(item) {
+  function addToTriageQueue(item, sourceFile) {
+    const queueKey = `${item.filename}::${item.scan_sha256 || Date.now()}`;
+    if (sourceFile) {
+      state.queuedFiles[queueKey] = sourceFile;
+    }
     state.triageQueue.push({
+      queue_key: queueKey,
       timestamp: new Date().toISOString(),
       filename: item.filename,
+      scan_sha256: item.scan_sha256 || "",
       prediction: item.prediction,
       risk_tier: item.risk_tier,
       prob_pneumonia: item.probabilities.PNEUMONIA,
@@ -427,13 +441,28 @@
     el.triageQueueBody.innerHTML = queue.map(row => {
       const badgeCls = row.prediction === "PNEUMONIA" ? "pneumonia" : "normal";
       const pPct = (row.prob_pneumonia * 100).toFixed(1);
-      return `<tr>
-        <td title="${row.filename}">${row.filename}</td>
+      const hasFile = Boolean(state.queuedFiles[row.queue_key]);
+      const rowCls = hasFile ? "queue-row clickable" : "queue-row";
+      const hashTitle = row.scan_sha256 ? ` (SHA256: ${row.scan_sha256.slice(0, 12)})` : "";
+      return `<tr class="${rowCls}" data-queue-key="${row.queue_key}">
+        <td title="${row.filename}${hashTitle}">${row.filename}</td>
         <td><span class="queue-badge ${badgeCls}">${row.prediction}</span></td>
         <td>${pPct}%</td>
         <td>${row.inference_time_ms} ms</td>
       </tr>`;
     }).join("");
+
+    // Click queue row to jump directly to radiograph preview & Grad-CAM inspection
+    el.triageQueueBody.querySelectorAll("tr.queue-row.clickable").forEach(tr => {
+      tr.addEventListener("click", () => {
+        const key = tr.dataset.queueKey;
+        const cachedFile = state.queuedFiles[key];
+        if (cachedFile) {
+          handleImageFile(cachedFile);
+          setTimeout(() => runDualAnalysis(), 60);
+        }
+      });
+    });
   }
 
   async function runBatchTriage(fileList) {
@@ -443,12 +472,18 @@
       return;
     }
 
+    const fileArr = Array.from(fileList);
+    const fileMap = {};
     const formData = new FormData();
-    Array.from(fileList).forEach(f => formData.append("files", f));
+    fileArr.forEach(f => {
+      formData.append("files", f);
+      fileMap[f.name] = f;
+    });
 
     el.btnBatchUpload.disabled = true;
     try {
-      const resp = await fetch(`${API_BASE_URL}/predict/batch`, {
+      const qs = new URLSearchParams({ threshold: state.operatingThreshold.toFixed(2) });
+      const resp = await fetch(`${API_BASE_URL}/predict/batch?${qs.toString()}`, {
         method: "POST",
         body: formData,
       });
@@ -457,7 +492,7 @@
         throw new Error(errJson.detail || `Batch triage failed (${resp.status})`);
       }
       const batchData = await resp.json();
-      batchData.results.forEach(item => addToTriageQueue(item));
+      batchData.results.forEach(item => addToTriageQueue(item, fileMap[item.filename]));
       if (batchData.errors && batchData.errors.length > 0) {
         const errNames = batchData.errors.map(e => `${e.filename}: ${e.error}`).join("\n");
         alert(`Batch completed with ${batchData.failed_count} skipped file(s):\n${errNames}`);
@@ -476,6 +511,7 @@
     const headers = [
       "timestamp",
       "filename",
+      "scan_sha256",
       "prediction",
       "risk_tier",
       "prob_pneumonia",
@@ -486,6 +522,7 @@
     const rows = state.triageQueue.map(r => [
       r.timestamp,
       `"${String(r.filename).replace(/"/g, '""')}"`,
+      r.scan_sha256 || "",
       r.prediction,
       `"${r.risk_tier}"`,
       r.prob_pneumonia,
@@ -511,7 +548,7 @@
     const formData = new FormData();
     formData.append("file", state.currentFile);
 
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ threshold: state.operatingThreshold.toFixed(2) });
     if (el.gradcamTargetSelect && el.gradcamTargetSelect.value) {
       params.set("target_class", el.gradcamTargetSelect.value);
     }
@@ -757,7 +794,42 @@
     if (el.btnClearQueue) {
       el.btnClearQueue.addEventListener("click", () => {
         state.triageQueue = [];
+        state.queuedFiles = {};
         renderTriageQueue();
+      });
+    }
+
+    // Interactive operating threshold slider
+    function updateThresholdDisplay(valInt) {
+      const th = Number(valInt) / 100.0;
+      state.operatingThreshold = th;
+      if (el.thresholdValueDisplay) {
+        const isLocked = Math.abs(th - 0.57) < 0.005;
+        el.thresholdValueDisplay.classList.toggle("custom", !isLocked);
+        el.thresholdValueDisplay.textContent = isLocked
+          ? `p \u2265 ${th.toFixed(2)} (Locked Calibrated)`
+          : `p \u2265 ${th.toFixed(2)} (Custom Simulation)`;
+      }
+    }
+
+    if (el.thresholdSlider) {
+      el.thresholdSlider.addEventListener("input", (e) => {
+        updateThresholdDisplay(e.target.value);
+      });
+      el.thresholdSlider.addEventListener("change", () => {
+        if (state.currentFile && state.lastPrediction) {
+          runDualAnalysis();
+        }
+      });
+    }
+
+    if (el.btnResetThreshold && el.thresholdSlider) {
+      el.btnResetThreshold.addEventListener("click", () => {
+        el.thresholdSlider.value = "57";
+        updateThresholdDisplay(57);
+        if (state.currentFile && state.lastPrediction) {
+          runDualAnalysis();
+        }
       });
     }
   }

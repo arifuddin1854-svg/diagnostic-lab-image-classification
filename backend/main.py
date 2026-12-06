@@ -13,6 +13,7 @@ Implements:
 import base64
 from contextlib import asynccontextmanager
 from datetime import datetime
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -265,6 +266,7 @@ class PredictionProbabilities(BaseModel):
 
 class PredictionResponse(BaseModel):
     filename: str = Field(..., examples=["patient_xray.jpeg"])
+    scan_sha256: str = Field("", examples=["a1b2c3d4e5f6..."])
     prediction: str = Field(..., examples=["PNEUMONIA"])
     confidence: float = Field(..., examples=[0.962])
     confidence_percentage: str = Field(..., examples=["96.2%"])
@@ -284,6 +286,7 @@ class PredictionResponse(BaseModel):
 
 class GradCAMResponse(BaseModel):
     filename: str = Field(..., examples=["patient_xray.jpeg"])
+    scan_sha256: str = Field("", examples=["a1b2c3d4e5f6..."])
     prediction: str = Field(..., examples=["PNEUMONIA"])
     target_class_explained: str = Field("PNEUMONIA", examples=["PNEUMONIA"])
     blend_alpha: float = Field(0.45, examples=[0.45])
@@ -360,6 +363,11 @@ def validate_uploaded_image(file: UploadFile, contents: bytes) -> Image.Image:
         )
 
     return image
+
+
+def compute_scan_sha256(contents: bytes) -> str:
+    """Compute SHA-256 cryptographic digest of uploaded radiograph bytes for provenance."""
+    return hashlib.sha256(contents).hexdigest()
 
 
 def image_array_to_base64(img_arr: np.ndarray) -> str:
@@ -560,6 +568,7 @@ async def predict(
     t0 = time.perf_counter()
     contents = await file.read()
     pil_image = validate_uploaded_image(file, contents)
+    scan_hash = compute_scan_sha256(contents)
     quality_dict = assess_radiograph_quality(pil_image)
     result = classify_pil_image(pil_image, threshold=threshold)
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -569,6 +578,7 @@ async def predict(
 
     return PredictionResponse(
         filename=file.filename or "uploaded_xray.jpeg",
+        scan_sha256=scan_hash,
         prediction=result["prediction"],
         confidence=round(result["confidence"], 4),
         confidence_percentage=f"{result['confidence'] * 100.0:.1f}%",
@@ -618,6 +628,7 @@ async def predict_batch(
         try:
             contents = await upload.read()
             pil_image = validate_uploaded_image(upload, contents)
+            scan_hash = compute_scan_sha256(contents)
             quality_dict = assess_radiograph_quality(pil_image)
             res = classify_pil_image(pil_image, threshold=threshold)
             item_ms = round((time.perf_counter() - item_t0) * 1000.0, 2)
@@ -626,6 +637,7 @@ async def predict_batch(
             results.append(
                 PredictionResponse(
                     filename=fname,
+                    scan_sha256=scan_hash,
                     prediction=res["prediction"],
                     confidence=round(res["confidence"], 4),
                     confidence_percentage=f"{res['confidence'] * 100.0:.1f}%",
@@ -683,6 +695,7 @@ async def gradcam(
     t0 = time.perf_counter()
     contents = await file.read()
     pil_image = validate_uploaded_image(file, contents)
+    scan_hash = compute_scan_sha256(contents)
 
     gradcam_engine: GradCAM = app_state["gradcam"]
     if gradcam_engine is None:
@@ -718,6 +731,7 @@ async def gradcam(
 
     return GradCAMResponse(
         filename=file.filename or "uploaded_xray.jpeg",
+        scan_sha256=scan_hash,
         prediction=clf["prediction"],
         target_class_explained=explained_name,
         blend_alpha=alpha,
@@ -789,6 +803,7 @@ async def export_clinical_report(
     t0 = time.perf_counter()
     contents = await file.read()
     pil_image = validate_uploaded_image(file, contents)
+    scan_hash = compute_scan_sha256(contents)
 
     gradcam_engine: GradCAM = app_state["gradcam"]
     if gradcam_engine is None:
@@ -817,6 +832,7 @@ async def export_clinical_report(
         "generated_at": datetime.now().isoformat(),
         "patient_scan": {
             "filename": file.filename or "uploaded_xray.jpeg",
+            "scan_sha256": scan_hash,
             "quality_assessment": quality_dict,
         },
         "model_provenance": {

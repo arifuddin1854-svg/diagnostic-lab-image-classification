@@ -1291,6 +1291,62 @@ body {
   color: #fde68a;
 }
 
+.threshold-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.btn-link-reset {
+  background: none;
+  border: 1px solid var(--border-color);
+  color: var(--color-brand);
+  border-radius: var(--radius-sm);
+  padding: 2px 8px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-link-reset:hover {
+  background: var(--bg-secondary);
+}
+
+.threshold-slider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.threshold-pill {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-normal-bg);
+  color: #6ee7b7;
+  border: 1px solid var(--color-normal-border);
+  white-space: nowrap;
+}
+
+.threshold-pill.custom {
+  background: var(--color-warning-bg);
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.5);
+}
+
+.queue-row.clickable {
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.queue-row.clickable:hover {
+  background: rgba(14, 165, 233, 0.12);
+}
+
 .borderline-banner {
   background: rgba(245, 158, 11, 0.14);
   border: 1px solid rgba(245, 158, 11, 0.5);

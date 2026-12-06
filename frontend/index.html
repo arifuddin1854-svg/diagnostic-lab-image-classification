@@ -183,9 +183,16 @@
 
         <!-- Clinical Operating Guidelines Note -->
         <div class="guideline-card">
-          <h4>Clinical Decision Threshold Guide</h4>
+          <div class="threshold-header-row">
+            <h4>Clinical Decision Threshold Control</h4>
+            <button class="btn-link-reset" id="btnResetThreshold" type="button">Reset (0.57)</button>
+          </div>
+          <div class="threshold-slider-row">
+            <input type="range" id="thresholdSlider" min="10" max="90" value="57" class="range-slider">
+            <span class="threshold-pill" id="thresholdValueDisplay">p &ge; 0.57 (Locked Calibrated)</span>
+          </div>
           <p>
-            Standard classifiers threshold at \(p \ge 0.50\). Under Day 14 ROC-PR calibration, Axlero locks the decision boundary at <strong>\(p \ge 0.57\)</strong> on pneumonia probability to maximize pediatric sensitivity, achieving <strong>97.9% recall</strong> on the 624-patient test cohort.
+            Standard classifiers threshold at \(p \ge 0.50\). Axlero locks the clinical boundary at <strong>\(p \ge 0.57\)</strong> (achieving <strong>97.9% recall</strong> on the 624-patient test cohort). Adjust above to simulate sensitivity tradeoffs.
           </p>
         </div>
 
