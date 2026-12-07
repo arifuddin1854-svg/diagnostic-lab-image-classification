@@ -1347,6 +1347,26 @@ body {
   background: rgba(14, 165, 233, 0.12);
 }
 
+.saliency-metrics-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.saliency-chip {
+  font-size: 0.72rem;
+  font-family: var(--font-mono);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+}
+
+.saliency-chip strong {
+  color: var(--color-brand);
+}
+
 .borderline-banner {
   background: rgba(245, 158, 11, 0.14);
   border: 1px solid rgba(245, 158, 11, 0.5);

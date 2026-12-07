@@ -108,6 +108,12 @@
     sbsHeatmap: document.getElementById("sbsHeatmap"),
     rawHeatmapImage: document.getElementById("rawHeatmapImage"),
 
+    saliencyMetricsBar: document.getElementById("saliencyMetricsBar"),
+    salLaterality: document.getElementById("salLaterality"),
+    salZone: document.getElementById("salZone"),
+    salPattern: document.getElementById("salPattern"),
+    salCoverage: document.getElementById("salCoverage"),
+
     btnPrintReport: document.getElementById("btnPrintReport"),
     btnDownloadCaseJson: document.getElementById("btnDownloadCaseJson"),
     btnDownloadOverlay: document.getElementById("btnDownloadOverlay"),
@@ -289,6 +295,9 @@
     el.viewerPlaceholder.classList.remove("hidden");
     el.blendedStage.classList.add("hidden");
     el.btnDownloadOverlay.disabled = true;
+    if (el.saliencyMetricsBar) {
+      el.saliencyMetricsBar.classList.add("hidden");
+    }
   }
 
   // =========================================================================
@@ -591,6 +600,16 @@
 
     // Populate Standalone View
     el.rawHeatmapImage.src = data.heatmap_base64;
+
+    // Populate Quantitative Saliency Localization Telemetry
+    if (el.saliencyMetricsBar && data.saliency_metrics) {
+      const sm = data.saliency_metrics;
+      if (el.salLaterality) el.salLaterality.textContent = `${sm.laterality} (R:${sm.right_lung_share_pct}% / L:${sm.left_lung_share_pct}%)`;
+      if (el.salZone) el.salZone.textContent = sm.vertical_zone;
+      if (el.salPattern) el.salPattern.textContent = sm.focus_pattern;
+      if (el.salCoverage) el.salCoverage.textContent = `${sm.hotspot_coverage_pct}%`;
+      el.saliencyMetricsBar.classList.remove("hidden");
+    }
 
     // Enable Download
     el.btnDownloadOverlay.disabled = false;

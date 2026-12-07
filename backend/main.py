@@ -20,13 +20,14 @@ from pathlib import Path
 import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
+import uuid
 
 base_dir = Path(__file__).resolve().parent.parent
 if str(base_dir) not in sys.path:
     sys.path.insert(0, str(base_dir))
 
 import cv2
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile, status
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -35,7 +36,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 import torch
 
-from src.gradcam import GradCAM
+from src.gradcam import GradCAM, compute_saliency_metrics
 from src.model import build_model, get_gradcam_target_layer
 from src.preprocessing import (
     DEFAULT_IMAGE_SIZE,
@@ -221,7 +222,20 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID", "X-Process-Time-Ms"],
 )
+
+
+@app.middleware("http")
+async def add_clinical_trace_headers(request: Request, call_next):
+    """Attach unique X-Request-ID and server processing latency headers to all responses."""
+    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    t0 = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Process-Time-Ms"] = str(elapsed_ms)
+    return response
 
 
 # --- Pydantic Response Schemas ---
@@ -284,6 +298,16 @@ class PredictionResponse(BaseModel):
     disclaimer: str = Field(..., examples=[DISCLAIMER_TEXT])
 
 
+class SaliencyMetrics(BaseModel):
+    hotspot_coverage_pct: float = Field(0.0, examples=[14.25])
+    peak_coords_norm: List[float] = Field(default_factory=lambda: [0.5, 0.5], examples=[[0.312, 0.648]])
+    right_lung_share_pct: float = Field(50.0, examples=[68.4])
+    left_lung_share_pct: float = Field(50.0, examples=[31.6])
+    laterality: str = Field("BILATERAL", examples=["RIGHT_LUNG_DOMINANT"])
+    vertical_zone: str = Field("MID_ZONE", examples=["LOWER_ZONE"])
+    focus_pattern: str = Field("FOCAL", examples=["FOCAL"])
+
+
 class GradCAMResponse(BaseModel):
     filename: str = Field(..., examples=["patient_xray.jpeg"])
     scan_sha256: str = Field("", examples=["a1b2c3d4e5f6..."])
@@ -302,6 +326,7 @@ class GradCAMResponse(BaseModel):
         examples=["High-confidence triage classification."],
     )
     quality_assessment: QualityAssessment
+    saliency_metrics: SaliencyMetrics = Field(default_factory=SaliencyMetrics)
     heatmap_base64: str = Field(..., description="Data URI for raw Grad-CAM activation heatmap")
     overlay_base64: str = Field(..., description="Data URI for superimposed radiograph with heatmap")
     inference_time_ms: float = Field(..., examples=[92.5])
@@ -715,6 +740,7 @@ async def gradcam(
         clf["input_tensor"],
         target_class=explained_idx,
     )
+    saliency_dict = compute_saliency_metrics(heatmap)
     overlay = gradcam_engine.overlay_heatmap(img_np, heatmap, alpha=alpha)
 
     # Colorize raw heatmap for standalone visualization
@@ -747,6 +773,7 @@ async def gradcam(
         distance_from_threshold=float(clf.get("distance_from_threshold", dist)),
         clinical_advisory=str(clf.get("clinical_advisory", advisory)),
         quality_assessment=QualityAssessment(**quality_dict),
+        saliency_metrics=SaliencyMetrics(**saliency_dict),
         heatmap_base64=heatmap_b64,
         overlay_base64=overlay_b64,
         inference_time_ms=latency_ms,
@@ -820,6 +847,7 @@ async def export_clinical_report(
         clf["input_tensor"],
         target_class=clf["pred_idx"],
     )
+    saliency_dict = compute_saliency_metrics(heatmap)
     overlay = gradcam_engine.overlay_heatmap(img_np, heatmap, alpha=0.45)
 
     heatmap_uint8 = np.uint8(255 * heatmap)
@@ -858,6 +886,7 @@ async def export_clinical_report(
         "explainability": {
             "method": "Grad-CAM",
             "target_layer": "backbone.features.denseblock4.denselayer16",
+            "saliency_metrics": saliency_dict,
             "heatmap_base64": image_array_to_base64(heatmap_color_rgb),
             "overlay_base64": image_array_to_base64(overlay),
         },

@@ -222,3 +222,75 @@ class GradCAM:
             "risk_tier": risk_tier,
             "true_label": true_label,
         }
+
+
+def compute_saliency_metrics(
+    heatmap: np.ndarray,
+    activation_threshold: float = 0.50,
+) -> Dict[str, Any]:
+    """Compute quantitative spatial localization metrics from a 2D Grad-CAM heatmap.
+
+    Follows standard radiological frontal chest X-ray orientation where image-left
+    corresponds to the patient's anatomical right lung field and image-right
+    corresponds to the patient's anatomical left lung field.
+    """
+    if heatmap.ndim != 2 or heatmap.size == 0:
+        raise ValueError("Expected non-empty 2D heatmap array.")
+
+    h, w = heatmap.shape
+    hmap = np.clip(heatmap.astype(np.float32), 0.0, 1.0)
+    hotspot_mask = hmap >= activation_threshold
+    hotspot_coverage_pct = round(float(np.mean(hotspot_mask) * 100.0), 2)
+
+    peak_row, peak_col = np.unravel_index(int(np.argmax(hmap)), (h, w))
+    peak_y_norm = round(float(peak_row) / max(h - 1, 1), 3)
+    peak_x_norm = round(float(peak_col) / max(w - 1, 1), 3)
+
+    mid_w = max(w // 2, 1)
+    right_lung_energy = float(np.sum(hmap[:, :mid_w]))
+    left_lung_energy = float(np.sum(hmap[:, mid_w:]))
+    total_energy = right_lung_energy + left_lung_energy
+
+    if total_energy <= 1e-8:
+        right_pct = 50.0
+        left_pct = 50.0
+        laterality = "MINIMAL_ACTIVATION"
+        vertical_zone = "UNLOCALIZED"
+    else:
+        right_pct = round((right_lung_energy / total_energy) * 100.0, 1)
+        left_pct = round(100.0 - right_pct, 1)
+        if abs(right_pct - left_pct) < 15.0:
+            laterality = "BILATERAL"
+        elif right_pct > left_pct:
+            laterality = "RIGHT_LUNG_DOMINANT"
+        else:
+            laterality = "LEFT_LUNG_DOMINANT"
+
+        row_weights = np.sum(hmap, axis=1)
+        y_coords = np.arange(h, dtype=np.float32) / max(h - 1, 1)
+        y_centroid = float(np.sum(row_weights * y_coords) / np.sum(row_weights))
+        if y_centroid < 0.35:
+            vertical_zone = "UPPER_ZONE"
+        elif y_centroid <= 0.68:
+            vertical_zone = "MID_ZONE"
+        else:
+            vertical_zone = "LOWER_ZONE"
+
+    if hotspot_coverage_pct <= 0.0:
+        focus_pattern = "MINIMAL"
+    elif hotspot_coverage_pct <= 20.0:
+        focus_pattern = "FOCAL"
+    elif hotspot_coverage_pct <= 45.0:
+        focus_pattern = "MODERATE"
+    else:
+        focus_pattern = "DIFFUSE"
+
+    return {
+        "hotspot_coverage_pct": hotspot_coverage_pct,
+        "peak_coords_norm": [peak_x_norm, peak_y_norm],
+        "right_lung_share_pct": right_pct,
+        "left_lung_share_pct": left_pct,
+        "laterality": laterality,
+        "vertical_zone": vertical_zone,
+        "focus_pattern": focus_pattern,
+    }
