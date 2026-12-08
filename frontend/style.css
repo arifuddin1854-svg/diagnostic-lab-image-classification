@@ -1367,6 +1367,82 @@ body {
   color: var(--color-brand);
 }
 
+/* --- Radiologist Sign-Off Card --- */
+.verification-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.verification-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.verification-header h4 {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.concordance-pill {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.verification-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .verification-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.verification-notes-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+.clinical-input {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  font-size: 0.78rem;
+  font-family: var(--font-sans);
+}
+
+.clinical-input:focus {
+  outline: none;
+  border-color: var(--color-brand);
+}
+
+.feedback-status {
+  font-size: 0.76rem;
+  color: #6ee7b7;
+  background: var(--color-normal-bg);
+  border: 1px solid var(--color-normal-border);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+}
+
 .borderline-banner {
   background: rgba(245, 158, 11, 0.14);
   border: 1px solid rgba(245, 158, 11, 0.5);

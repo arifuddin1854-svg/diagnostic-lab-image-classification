@@ -434,6 +434,31 @@
           </div>
         </div>
 
+        <!-- Radiologist Concordance & Verification Sign-Off Card -->
+        <div class="verification-card" id="verificationCard">
+          <div class="verification-header">
+            <h4>Radiologist Verification Sign-Off</h4>
+            <span class="concordance-pill" id="concordanceSummaryPill">Concordance: --</span>
+          </div>
+          <div class="verification-grid">
+            <input type="text" id="reviewerIdInput" class="clinical-input" placeholder="Reviewer ID (e.g., DR-RAD-01)" value="RAD-ON-CALL">
+            <select id="verdictSelect" class="target-select">
+              <option value="AGREE">AGREE with AI Triage</option>
+              <option value="DISAGREE">DISAGREE (Override)</option>
+              <option value="INDETERMINATE">INDETERMINATE / Repeat Film</option>
+            </select>
+            <select id="finalLabelSelect" class="target-select">
+              <option value="PNEUMONIA">Final: PNEUMONIA</option>
+              <option value="NORMAL">Final: NORMAL</option>
+            </select>
+          </div>
+          <div class="verification-notes-row">
+            <input type="text" id="reviewerNotesInput" class="clinical-input" placeholder="Optional radiologic impression / clinical note...">
+            <button class="btn btn-secondary btn-sm" id="btnSubmitFeedback" disabled>Log Sign-Off</button>
+          </div>
+          <div class="feedback-status hidden" id="feedbackStatusBanner"></div>
+        </div>
+
       </section>
     </main>
 

@@ -16,7 +16,9 @@ from datetime import datetime
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import secrets
 import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -27,7 +29,7 @@ if str(base_dir) not in sys.path:
     sys.path.insert(0, str(base_dir))
 
 import cv2
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, status
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -76,6 +78,7 @@ app_state: Dict[str, Any] = {
         "suboptimal_quality_count": 0,
         "cumulative_latency_ms": 0.0,
     },
+    "feedback_log": [],
 }
 
 
@@ -351,6 +354,30 @@ class BatchPredictionResponse(BaseModel):
     disclaimer: str = Field(..., examples=[DISCLAIMER_TEXT])
 
 
+class AuditFeedbackRequest(BaseModel):
+    filename: str = Field(..., min_length=1, examples=["patient_xray.jpeg"])
+    scan_sha256: str = Field("", examples=["a1b2c3d4..."])
+    ai_prediction: str = Field(..., pattern="^(NORMAL|PNEUMONIA)$", examples=["PNEUMONIA"])
+    clinician_verdict: str = Field(..., pattern="^(AGREE|DISAGREE|INDETERMINATE)$", examples=["AGREE"])
+    final_clinical_label: str = Field(..., pattern="^(NORMAL|PNEUMONIA)$", examples=["PNEUMONIA"])
+    reviewer_id: str = Field("RAD-ON-CALL", min_length=1, max_length=64, examples=["DR-SA-01"])
+    notes: str = Field("", max_length=500, examples=["Right lower lobe consolidation confirmed."])
+
+
+class AuditFeedbackEntry(AuditFeedbackRequest):
+    feedback_id: str
+    recorded_at: str
+
+
+class AuditFeedbackSummary(BaseModel):
+    total_reviews: int
+    agree_count: int
+    disagree_count: int
+    indeterminate_count: int
+    concordance_rate_pct: float
+    recent_reviews: List[AuditFeedbackEntry]
+
+
 # --- Helper Utilities ---
 
 def validate_uploaded_image(file: UploadFile, contents: bytes) -> Image.Image:
@@ -395,6 +422,19 @@ def compute_scan_sha256(contents: bytes) -> str:
     return hashlib.sha256(contents).hexdigest()
 
 
+def verify_api_key(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")) -> None:
+    """Enforce X-API-Key authentication if AXLERO_API_KEY environment variable is configured."""
+    expected_key = os.environ.get("AXLERO_API_KEY", "").strip()
+    if not expected_key:
+        return
+    if not x_api_key or not secrets.compare_digest(x_api_key, expected_key):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing X-API-Key header.",
+            headers={"WWW-Authenticate": "ApiKey"},
+        )
+
+
 def image_array_to_base64(img_arr: np.ndarray) -> str:
     """Convert RGB numpy array to base64 PNG data URI string."""
     bgr_img = cv2.cvtColor(img_arr, cv2.COLOR_RGB2BGR)
@@ -425,6 +465,7 @@ async def root():
             "gradcam": "/gradcam [POST]",
             "gradcam_image": "/gradcam/image [POST]",
             "report_clinical": "/report/clinical [POST]",
+            "audit_feedback": "/audit/feedback [GET/POST]",
             "docs": "/docs",
         },
         "disclaimer": DISCLAIMER_TEXT,
@@ -585,6 +626,7 @@ def resolve_gradcam_target_index(
 async def predict(
     file: UploadFile = File(...),
     threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
+    _: None = Depends(verify_api_key),
 ):
     """Accept a chest radiograph and return class prediction, confidence, and triage tier.
 
@@ -626,6 +668,7 @@ async def predict(
 async def predict_batch(
     files: List[UploadFile] = File(...),
     threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
+    _: None = Depends(verify_api_key),
 ):
     """Classify up to 20 chest radiographs and return a risk-prioritized triage queue.
 
@@ -715,6 +758,7 @@ async def gradcam(
     alpha: float = Query(0.45, ge=0.0, le=1.0, description="Blend intensity for Grad-CAM overlay"),
     target_class: Optional[str] = Query(None, description="Optional class override: NORMAL or PNEUMONIA"),
     threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
+    _: None = Depends(verify_api_key),
 ):
     """Generate Grad-CAM activation heatmap synchronized with calibrated threshold."""
     t0 = time.perf_counter()
@@ -787,6 +831,7 @@ async def gradcam_image(
     alpha: float = Query(0.45, ge=0.0, le=1.0, description="Blend intensity for Grad-CAM overlay"),
     target_class: Optional[str] = Query(None, description="Optional class override: NORMAL or PNEUMONIA"),
     threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
+    _: None = Depends(verify_api_key),
 ):
     """Return raw PNG binary streaming response of the superimposed Grad-CAM radiograph."""
     contents = await file.read()
@@ -825,6 +870,7 @@ async def gradcam_image(
 async def export_clinical_report(
     file: UploadFile = File(...),
     threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
+    _: None = Depends(verify_api_key),
 ):
     """Generate a structured, downloadable JSON clinical audit report with IQA and Grad-CAM."""
     t0 = time.perf_counter()
@@ -899,6 +945,47 @@ async def export_clinical_report(
         content=audit_payload,
         headers={"Content-Disposition": f"attachment; filename=clinical_audit_{stem}.json"},
     )
+
+
+def build_feedback_summary() -> AuditFeedbackSummary:
+    """Compute clinician concordance rates from logged verification entries."""
+    log: List[Dict[str, Any]] = app_state.setdefault("feedback_log", [])
+    total = len(log)
+    agree = sum(1 for item in log if item["clinician_verdict"] == "AGREE")
+    disagree = sum(1 for item in log if item["clinician_verdict"] == "DISAGREE")
+    indeterminate = sum(1 for item in log if item["clinician_verdict"] == "INDETERMINATE")
+    decided = agree + disagree
+    concordance = round((agree / decided) * 100.0, 2) if decided > 0 else 0.0
+    recent = [AuditFeedbackEntry(**entry) for entry in reversed(log[-25:])]
+    return AuditFeedbackSummary(
+        total_reviews=total,
+        agree_count=agree,
+        disagree_count=disagree,
+        indeterminate_count=indeterminate,
+        concordance_rate_pct=concordance,
+        recent_reviews=recent,
+    )
+
+
+@app.post("/audit/feedback", response_model=AuditFeedbackEntry, summary="Record Radiologist Verification Sign-Off")
+async def submit_audit_feedback(
+    payload: AuditFeedbackRequest,
+    _: None = Depends(verify_api_key),
+):
+    """Log clinician concordance verdict tied to the scan SHA-256 and AI prediction."""
+    entry = AuditFeedbackEntry(
+        feedback_id=str(uuid.uuid4()),
+        recorded_at=datetime.now().isoformat(),
+        **payload.model_dump(),
+    )
+    app_state.setdefault("feedback_log", []).append(entry.model_dump())
+    return entry
+
+
+@app.get("/audit/feedback", response_model=AuditFeedbackSummary, summary="Get Clinician Concordance Summary")
+async def get_audit_feedback():
+    """Return radiologist verification concordance metrics and recent sign-off entries."""
+    return build_feedback_summary()
 
 
 # --- Static Files & Dashboard UI Mounting ---

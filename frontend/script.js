@@ -95,6 +95,15 @@
     specAvgLatency: document.getElementById("specAvgLatency"),
     specSuboptimalIqa: document.getElementById("specSuboptimalIqa"),
 
+    // Radiologist Sign-Off Controls
+    concordanceSummaryPill: document.getElementById("concordanceSummaryPill"),
+    reviewerIdInput: document.getElementById("reviewerIdInput"),
+    verdictSelect: document.getElementById("verdictSelect"),
+    finalLabelSelect: document.getElementById("finalLabelSelect"),
+    reviewerNotesInput: document.getElementById("reviewerNotesInput"),
+    btnSubmitFeedback: document.getElementById("btnSubmitFeedback"),
+    feedbackStatusBanner: document.getElementById("feedbackStatusBanner"),
+
     viewOverlay: document.getElementById("viewOverlay"),
     viewSideBySide: document.getElementById("viewSideBySide"),
     viewHeatmap: document.getElementById("viewHeatmap"),
@@ -289,6 +298,12 @@
     if (el.btnDownloadCaseJson) {
       el.btnDownloadCaseJson.disabled = true;
     }
+    if (el.btnSubmitFeedback) {
+      el.btnSubmitFeedback.disabled = true;
+    }
+    if (el.feedbackStatusBanner) {
+      el.feedbackStatusBanner.classList.add("hidden");
+    }
   }
 
   function resetGradcamDisplay() {
@@ -398,6 +413,15 @@
     }
     if (el.btnDownloadCaseJson) {
       el.btnDownloadCaseJson.disabled = false;
+    }
+    if (el.btnSubmitFeedback) {
+      el.btnSubmitFeedback.disabled = false;
+    }
+    if (el.finalLabelSelect) {
+      el.finalLabelSelect.value = data.prediction;
+    }
+    if (el.feedbackStatusBanner) {
+      el.feedbackStatusBanner.classList.add("hidden");
     }
 
     addToTriageQueue(data, state.currentFile);
@@ -851,6 +875,65 @@
         }
       });
     }
+
+    // Radiologist Verification Sign-Off Submission
+    async function refreshConcordanceSummary() {
+      try {
+        const resp = await fetch(`${API_BASE_URL}/audit/feedback`);
+        if (!resp.ok) return;
+        const summary = await resp.json();
+        if (el.concordanceSummaryPill) {
+          el.concordanceSummaryPill.textContent = summary.total_reviews > 0
+            ? `Concordance: ${summary.concordance_rate_pct}% (${summary.total_reviews} reviews)`
+            : "Concordance: -- (0 reviews)";
+        }
+      } catch (err) {
+        console.warn("[Frontend] Failed to refresh concordance:", err);
+      }
+    }
+
+    if (el.btnSubmitFeedback) {
+      el.btnSubmitFeedback.addEventListener("click", async () => {
+        if (!state.lastPrediction) return;
+        const payload = {
+          filename: state.lastPrediction.filename,
+          scan_sha256: state.lastPrediction.scan_sha256 || "",
+          ai_prediction: state.lastPrediction.prediction,
+          clinician_verdict: el.verdictSelect ? el.verdictSelect.value : "AGREE",
+          final_clinical_label: el.finalLabelSelect ? el.finalLabelSelect.value : state.lastPrediction.prediction,
+          reviewer_id: (el.reviewerIdInput && el.reviewerIdInput.value.trim()) || "RAD-ON-CALL",
+          notes: (el.reviewerNotesInput && el.reviewerNotesInput.value.trim()) || "",
+        };
+
+        el.btnSubmitFeedback.disabled = true;
+        try {
+          const resp = await fetch(`${API_BASE_URL}/audit/feedback`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (!resp.ok) {
+            const errJson = await resp.json().catch(() => ({}));
+            throw new Error(errJson.detail || `Sign-off failed (${resp.status})`);
+          }
+          const saved = await resp.json();
+          if (el.feedbackStatusBanner) {
+            el.feedbackStatusBanner.textContent =
+              `Signed off (${saved.clinician_verdict} -> ${saved.final_clinical_label}) by ${saved.reviewer_id} [${saved.feedback_id.slice(0, 8)}]`;
+            el.feedbackStatusBanner.classList.remove("hidden");
+          }
+          if (el.reviewerNotesInput) el.reviewerNotesInput.value = "";
+          await refreshConcordanceSummary();
+        } catch (err) {
+          console.error("[Frontend] Feedback error:", err);
+          alert(`Sign-Off Error: ${err.message}`);
+        } finally {
+          el.btnSubmitFeedback.disabled = false;
+        }
+      });
+    }
+
+    refreshConcordanceSummary();
   }
 
   // =========================================================================
