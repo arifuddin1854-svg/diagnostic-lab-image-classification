@@ -438,7 +438,10 @@
         <div class="verification-card" id="verificationCard">
           <div class="verification-header">
             <h4>Radiologist Verification Sign-Off</h4>
-            <span class="concordance-pill" id="concordanceSummaryPill">Concordance: --</span>
+            <div class="verification-header-actions">
+              <span class="concordance-pill" id="concordanceSummaryPill">Concordance: --</span>
+              <button class="btn btn-outline btn-sm" id="btnExportFeedbackCsv" type="button">Export Sign-Off CSV</button>
+            </div>
           </div>
           <div class="verification-grid">
             <input type="text" id="reviewerIdInput" class="clinical-input" placeholder="Reviewer ID (e.g., DR-RAD-01)" value="RAD-ON-CALL">
@@ -487,6 +490,16 @@
               <tr><td>Session Inferences Logged:</td><td><strong id="specTotalInferences">0</strong> (<span id="specUrgentRate">0%</span> urgent rate)</td></tr>
               <tr><td>Average API Latency:</td><td><strong id="specAvgLatency">-- ms</strong></td></tr>
               <tr><td>Suboptimal IQA Alerts:</td><td><strong id="specSuboptimalIqa">0</strong></td></tr>
+              <tr>
+                <td>Lab Session API Key (Optional):</td>
+                <td>
+                  <div class="api-key-row">
+                    <input type="password" id="apiKeyInput" class="clinical-input" placeholder="X-API-Key (session-only)">
+                    <button class="btn btn-secondary btn-sm" id="btnSaveApiKey" type="button">Save Key</button>
+                  </div>
+                  <small class="api-key-status" id="apiKeyStatusText">No key configured (open mode)</small>
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>

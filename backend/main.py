@@ -12,6 +12,7 @@ Implements:
 
 import base64
 from contextlib import asynccontextmanager
+import csv
 from datetime import datetime
 import hashlib
 import io
@@ -203,6 +204,7 @@ async def lifespan(app: FastAPI):
     app_state["model"] = model
     app_state["gradcam"] = gradcam
     app_state["device"] = device
+    load_persisted_feedback_log()
     print("[API] Model and Grad-CAM successfully cached and ready for inference.")
     yield
     # Shutdown cleanup
@@ -466,6 +468,7 @@ async def root():
             "gradcam_image": "/gradcam/image [POST]",
             "report_clinical": "/report/clinical [POST]",
             "audit_feedback": "/audit/feedback [GET/POST]",
+            "audit_feedback_export": "/audit/feedback/export [GET]",
             "docs": "/docs",
         },
         "disclaimer": DISCLAIMER_TEXT,
@@ -967,6 +970,40 @@ def build_feedback_summary() -> AuditFeedbackSummary:
     )
 
 
+def load_persisted_feedback_log() -> int:
+    """Load persisted clinician sign-off entries from AXLERO_FEEDBACK_LOG_PATH if configured."""
+    raw_path = os.environ.get("AXLERO_FEEDBACK_LOG_PATH", "").strip()
+    if not raw_path:
+        return 0
+    log_path = Path(raw_path)
+    if not log_path.exists():
+        return 0
+
+    loaded: List[Dict[str, Any]] = []
+    try:
+        with open(log_path, "r", encoding="utf-8") as f:
+            for line in f:
+                text = line.strip()
+                if text:
+                    loaded.append(json.loads(text))
+        app_state["feedback_log"] = loaded
+    except Exception as e:
+        print(f"[API WARNING] Failed to load persisted feedback JSONL: {e}")
+        return 0
+    return len(loaded)
+
+
+def persist_feedback_entry(entry_dict: Dict[str, Any]) -> None:
+    """Append a single feedback sign-off entry as JSONL when AXLERO_FEEDBACK_LOG_PATH is set."""
+    raw_path = os.environ.get("AXLERO_FEEDBACK_LOG_PATH", "").strip()
+    if not raw_path:
+        return
+    log_path = Path(raw_path)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry_dict) + "\n")
+
+
 @app.post("/audit/feedback", response_model=AuditFeedbackEntry, summary="Record Radiologist Verification Sign-Off")
 async def submit_audit_feedback(
     payload: AuditFeedbackRequest,
@@ -978,7 +1015,9 @@ async def submit_audit_feedback(
         recorded_at=datetime.now().isoformat(),
         **payload.model_dump(),
     )
-    app_state.setdefault("feedback_log", []).append(entry.model_dump())
+    entry_dict = entry.model_dump()
+    app_state.setdefault("feedback_log", []).append(entry_dict)
+    persist_feedback_entry(entry_dict)
     return entry
 
 
@@ -986,6 +1025,34 @@ async def submit_audit_feedback(
 async def get_audit_feedback():
     """Return radiologist verification concordance metrics and recent sign-off entries."""
     return build_feedback_summary()
+
+
+@app.get("/audit/feedback/export", summary="Export Radiologist Verification Sign-Off Audit CSV")
+async def export_audit_feedback_csv(_: None = Depends(verify_api_key)):
+    """Stream RFC 4180 CSV containing all logged radiologist verification sign-offs."""
+    log: List[Dict[str, Any]] = app_state.setdefault("feedback_log", [])
+    buf = io.StringIO()
+    fieldnames = [
+        "feedback_id",
+        "recorded_at",
+        "reviewer_id",
+        "filename",
+        "scan_sha256",
+        "ai_prediction",
+        "clinician_verdict",
+        "final_clinical_label",
+        "notes",
+    ]
+    writer = csv.DictWriter(buf, fieldnames=fieldnames)
+    writer.writeheader()
+    for item in log:
+        writer.writerow({k: item.get(k, "") for k in fieldnames})
+
+    return StreamingResponse(
+        io.BytesIO(buf.getvalue().encode("utf-8")),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=axlero_clinician_signoff_audit.csv"},
+    )
 
 
 # --- Static Files & Dashboard UI Mounting ---

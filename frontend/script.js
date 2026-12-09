@@ -97,12 +97,18 @@
 
     // Radiologist Sign-Off Controls
     concordanceSummaryPill: document.getElementById("concordanceSummaryPill"),
+    btnExportFeedbackCsv: document.getElementById("btnExportFeedbackCsv"),
     reviewerIdInput: document.getElementById("reviewerIdInput"),
     verdictSelect: document.getElementById("verdictSelect"),
     finalLabelSelect: document.getElementById("finalLabelSelect"),
     reviewerNotesInput: document.getElementById("reviewerNotesInput"),
     btnSubmitFeedback: document.getElementById("btnSubmitFeedback"),
     feedbackStatusBanner: document.getElementById("feedbackStatusBanner"),
+
+    // Optional Session API Key Controls
+    apiKeyInput: document.getElementById("apiKeyInput"),
+    btnSaveApiKey: document.getElementById("btnSaveApiKey"),
+    apiKeyStatusText: document.getElementById("apiKeyStatusText"),
 
     viewOverlay: document.getElementById("viewOverlay"),
     viewSideBySide: document.getElementById("viewSideBySide"),
@@ -142,6 +148,19 @@
     thresholdValueDisplay: document.getElementById("thresholdValueDisplay"),
     btnResetThreshold: document.getElementById("btnResetThreshold"),
   };
+
+  function getApiHeaders(extraHeaders) {
+    const headers = Object.assign({}, extraHeaders || {});
+    try {
+      const apiKey = (window.sessionStorage && window.sessionStorage.getItem("axlero_api_key")) || "";
+      if (apiKey.trim()) {
+        headers["X-API-Key"] = apiKey.trim();
+      }
+    } catch (_) {
+      // Ignore storage errors in restricted environments
+    }
+    return headers;
+  }
 
   // =========================================================================
   // 1. Initial Setup & Health Telemetry
@@ -350,6 +369,7 @@
       const qs = new URLSearchParams({ threshold: state.operatingThreshold.toFixed(2) });
       const resp = await fetch(`${API_BASE_URL}/predict?${qs.toString()}`, {
         method: "POST",
+        headers: getApiHeaders(),
         body: formData,
       });
 
@@ -518,6 +538,7 @@
       const qs = new URLSearchParams({ threshold: state.operatingThreshold.toFixed(2) });
       const resp = await fetch(`${API_BASE_URL}/predict/batch?${qs.toString()}`, {
         method: "POST",
+        headers: getApiHeaders(),
         body: formData,
       });
       if (!resp.ok) {
@@ -591,6 +612,7 @@
     try {
       const resp = await fetch(url, {
         method: "POST",
+        headers: getApiHeaders(),
         body: formData,
       });
 
@@ -909,7 +931,7 @@
         try {
           const resp = await fetch(`${API_BASE_URL}/audit/feedback`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: getApiHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify(payload),
           });
           if (!resp.ok) {
@@ -933,6 +955,66 @@
       });
     }
 
+    if (el.btnExportFeedbackCsv) {
+      el.btnExportFeedbackCsv.addEventListener("click", async () => {
+        try {
+          const resp = await fetch(`${API_BASE_URL}/audit/feedback/export`, {
+            headers: getApiHeaders(),
+          });
+          if (!resp.ok) {
+            const errJson = await resp.json().catch(() => ({}));
+            throw new Error(errJson.detail || `CSV export failed (${resp.status})`);
+          }
+          const csvText = await resp.text();
+          const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = `axlero_clinician_signoff_audit_${new Date().toISOString().slice(0, 10)}.csv`;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          URL.revokeObjectURL(url);
+        } catch (err) {
+          console.error("[Frontend] Sign-off CSV export error:", err);
+          alert(`Export Error: ${err.message}`);
+        }
+      });
+    }
+
+    function syncApiKeyStatusUi() {
+      try {
+        const current = (window.sessionStorage && window.sessionStorage.getItem("axlero_api_key")) || "";
+        if (el.apiKeyInput && current) {
+          el.apiKeyInput.value = current;
+        }
+        if (el.apiKeyStatusText) {
+          el.apiKeyStatusText.textContent = current
+            ? "Session X-API-Key active (sending on protected requests)"
+            : "No key configured (open mode)";
+        }
+      } catch (_) {}
+    }
+
+    if (el.btnSaveApiKey) {
+      el.btnSaveApiKey.addEventListener("click", () => {
+        try {
+          const val = (el.apiKeyInput && el.apiKeyInput.value.trim()) || "";
+          if (window.sessionStorage) {
+            if (val) {
+              window.sessionStorage.setItem("axlero_api_key", val);
+            } else {
+              window.sessionStorage.removeItem("axlero_api_key");
+            }
+          }
+          syncApiKeyStatusUi();
+        } catch (err) {
+          alert(`Unable to update session API key: ${err.message}`);
+        }
+      });
+    }
+
+    syncApiKeyStatusUi();
     refreshConcordanceSummary();
   }
 

@@ -1382,7 +1382,31 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
+}
+
+.verification-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.api-key-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.api-key-row .clinical-input {
+  flex: 1;
+}
+
+.api-key-status {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.7rem;
+  color: var(--text-muted);
 }
 
 .verification-header h4 {
