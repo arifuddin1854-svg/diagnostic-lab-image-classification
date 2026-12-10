@@ -215,7 +215,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Axlero Diagnostic Lab Image Classification API",
-    version="1.0.0",
+    version="1.5.0",
     description="Computer Vision REST API for Pediatric Chest X-Ray Pneumonia Triage and Explainability (Grad-CAM).",
     lifespan=lifespan,
 )
@@ -455,7 +455,7 @@ async def root():
     return {
         "service": "Axlero Diagnostic Lab Image Classification API",
         "organization": "Axlero",
-        "version": "1.0.0",
+        "version": "1.5.0",
         "status": "online",
         "endpoints": {
             "dashboard": "/app",
@@ -486,7 +486,7 @@ async def health():
         architecture="DenseNet-121",
         compute_device=str(app_state["device"] or "cpu"),
         uptime_since=app_state["start_time"] or datetime.now().isoformat(),
-        version="1.0.0",
+        version="1.5.0",
     )
 
 

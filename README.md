@@ -5,17 +5,17 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688.svg)](https://fastapi.tiangolo.com/)
 [![Architecture](https://img.shields.io/badge/Model-DenseNet--121-6366f1.svg)](https://pytorch.org/vision/stable/models/densenet.html)
 [![Clinical Sensitivity](https://img.shields.io/badge/Test%20Sensitivity-97.9%25-success.svg)](#key-performance-benchmarks)
-[![Test Suite](https://img.shields.io/badge/Pytest-52%2F52%20Passing-brightgreen.svg)](#automated-testing--quality-assurance)
+[![Release](https://img.shields.io/badge/Release-v1.5.0%20(Day%2030)-teal.svg)](#30-day-development-milestones)
 [![Branch](https://img.shields.io/badge/Git%20Branch-Syed--Abdus--Sabur-blueviolet.svg)](https://github.com/arifuddin1854-svg/diagnostic-lab-image-classification/commits/Syed-Abdus-Sabur/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-An end-to-end clinical deep learning diagnostic system engineered to triage pediatric anterior-posterior chest radiographs into **NORMAL** and **PNEUMONIA** categories with high sensitivity ($>90.0\%$), real-time visual saliency maps (**Grad-CAM**), a production **FastAPI REST API**, and a modern **DICOM PACS-inspired radiology workstation dashboard**.
+An end-to-end clinical deep learning diagnostic system engineered to triage pediatric anterior-posterior chest radiographs into **NORMAL** and **PNEUMONIA** categories with high sensitivity ($>90.0\%$), quantitative **Grad-CAM** visual explainability, radiographic image quality assessment (**IQA**), cryptographic `SHA-256` scan provenance, a production containerized **FastAPI REST API**, a headless **CLI triage utility**, and a **DICOM PACS-inspired radiology workstation dashboard** featuring radiologist concordance sign-off.
 
 **Organization:** Axlero AI Healthcare Systems  
 **Domain:** Healthcare & Life Sciences — Pediatric Pulmonology (Computer Vision)  
 **Lead Engineer:** Syed Abdus Sabur (Member 1)  
 **Official Repository Branch:** [`Syed-Abdus-Sabur`](https://github.com/arifuddin1854-svg/diagnostic-lab-image-classification/commits/Syed-Abdus-Sabur/)  
-**Development Lifecycle:** November 11, 2026 – November 30, 2026 (20 Working Days)  
+**Development Lifecycle:** November 11, 2026 – December 10, 2026 (30 Working Days)  
 
 ---
 
@@ -23,14 +23,12 @@ An end-to-end clinical deep learning diagnostic system engineered to triage pedi
 1. [Project Overview & Clinical Motivation](#project-overview--clinical-motivation)
 2. [Key Performance Benchmarks](#key-performance-benchmarks)
 3. [System Architecture](#system-architecture)
-4. [20-Day Development Milestones](#20-day-development-milestones)
+4. [30-Day Development Milestones](#30-day-development-milestones)
 5. [Repository Structure](#repository-structure)
-6. [Quickstart & Installation](#quickstart--installation)
-7. [Running the Application](#running-the-application)
-8. [API Reference & Schema](#api-reference--schema)
-9. [Explainable AI (Grad-CAM) Visualizer](#explainable-ai-grad-cam-visualizer)
-10. [Automated Testing & Quality Assurance](#automated-testing--quality-assurance)
-11. [Clinical & Regulatory Disclaimer](#clinical--regulatory-disclaimer)
+6. [Quickstart, Docker & CLI Usage](#quickstart-docker--cli-usage)
+7. [API Reference & Configuration](#api-reference--configuration)
+8. [Automated Testing & Quality Assurance](#automated-testing--quality-assurance)
+9. [Clinical & Regulatory Disclaimer](#clinical--regulatory-disclaimer)
 
 ---
 
@@ -38,11 +36,11 @@ An end-to-end clinical deep learning diagnostic system engineered to triage pedi
 
 Pneumonia is the leading single infectious cause of mortality among children under five worldwide. In emergency pediatric care and diagnostic labs, delayed diagnosis or false negatives can lead to rapid pulmonary deterioration.
 
-This system was engineered to serve as a **high-sensitivity triage decision-support aid**:
-- **Positive Class:** Acute Pneumonia (bacterial lobar consolidation or viral interstitial infiltrates).
-- **Negative Class:** Normal lungs without active consolidations or effusions.
-- **Operating Threshold Calibration:** Instead of arbitrary $p = 0.50$ classification, the decision threshold was calibrated to **$p \ge 0.57$**, achieving **97.9% clinical recall** on the 624-patient test cohort (capturing 382 out of 390 cases with only an 8-case miss rate).
-- **Explainable AI:** Gradient-weighted Class Activation Mapping (Grad-CAM) on the final dense layer (`features.denseblock4.denselayer16`) highlights alveolar consolidation hotspots, allowing clinicians to visually verify the model's reasoning.
+This system serves as a **high-sensitivity triage decision-support aid**:
+- **Operating Threshold Calibration:** Decision cutoff calibrated at **$p \ge 0.57$**, achieving **97.9% clinical recall** on the 624-patient test cohort (capturing 382 out of 390 cases), paired with automatic **borderline uncertainty margin flagging** ($\tau \pm 0.08$).
+- **Radiographic Image Quality Assessment (IQA):** Pre-inference evaluation of resolution, contrast, exposure brightness, and aspect ratio (`OPTIMAL` vs `SUBOPTIMAL` warnings).
+- **Quantitative Explainable AI (Grad-CAM):** Gradient-weighted Class Activation Mapping on `features.denseblock4.denselayer16` plus spatial localization biomarkers (anatomical right/left lung share, vertical zone, focal vs diffuse coverage %, and counterfactual target switching).
+- **Clinical Audit & Concordance:** Cryptographic `SHA-256` scan provenance, `X-Request-ID` tracing, downloadable JSON case reports, ward batch triage (up to 20 scans sorted by urgency), and radiologist sign-off tracking with durable JSONL/CSV export.
 
 ---
 
@@ -58,7 +56,6 @@ Evaluated on the official held-out test cohort of **624 pediatric patients** (23
 | **Test F1-Score** | 0.6912 | 0.7320 | **0.7717** | $> 0.7500$ | **EXCEEDED** |
 | **Parameters** | 1.82 M | 24.56 M | **7.48 M** (-69.5% vs ResNet) | Minimal Footprint | **OPTIMIZED** |
 | **Model Size** | 7.3 MB | 98.2 MB | **30.8 MB** (-68.6% vs ResNet) | $< 50\text{ MB}$ | **OPTIMIZED** |
-| **Inference Latency ($P_{50}$)** | 28.0 ms | 65.4 ms | **104.7 ms** (CPU) | $< 500\text{ ms}$ | **EXCEEDED** |
 | **MCDA Selection Score** | 54.2 / 100 | 71.8 / 100 | **85.92 / 100** | Maximum Score | **SELECTED** |
 
 ---
@@ -69,65 +66,57 @@ Evaluated on the official held-out test cohort of **624 pediatric patients** (23
                                   [ Patient Chest Radiograph ]
                                                │
                                                ▼
-                              [ Preprocessing & Standardization ]
-                              • Dimensions: 224 × 224 × 3 RGB
-                              • Normalization: ImageNet (μ, σ)
+                        [ Validation, SHA-256 Provenance & IQA Gate ]
+                        • Resolution, Exposure, Contrast & Aspect Check
+                        • 224 × 224 × 3 RGB ImageNet Normalization
                                                │
                                                ▼
                                  [ DenseNet-121 Deep Backbone ]
-                                 • 7.48 Million Parameters
-                                 • Dense Feature Concatenation
+                                 • Checkpoint: densenet121_checkpoint.pth
+                                 • Calibrated Cutoff: p ≥ 0.57 (±0.08 Borderline)
                                                │
                        ┌───────────────────────┴───────────────────────┐
                        ▼                                               ▼
-         [ Calibrated Classification Head ]              [ Grad-CAM Explainability Engine ]
-         • Softmax Probabilities                         • Hook: features.denseblock4.denselayer16
-         • Decision Boundary: p ≥ 0.57                   • Feature Map Gradients & Rectification
-         • Risk Tier: HIGH RISK vs STANDARD              • 224 × 224 Saliency Heatmap & Overlay
+         [ Triage & Batch Priority ]                     [ Grad-CAM & Spatial Biomarkers ]
+         • Single & 20-Scan Ward Batch                   • Counterfactual Target & Alpha Blend
+         • Urgency Sorting + JSON Audit                  • Laterality, Vertical Zone & Coverage %
                        │                                               │
                        └───────────────────────┬───────────────────────┘
                                                │
                                                ▼
-                                 [ FastAPI REST Microservice ]
-                                 • POST /predict  • POST /gradcam
-                                 • GET /health    • GET /metadata
+                     [ FastAPI REST v1.5.0 + Trace Middleware + Optional API Key ]
+                     • /predict, /predict/batch, /gradcam, /report/clinical
+                     • /metrics, /audit/feedback, /audit/feedback/export (JSONL/CSV)
                                                │
                                                ▼
-                             [ DICOM PACS Radiology Dashboard ]
-                             • Responsive Clinical Dark Theme
-                             • Drag-and-Drop + One-Click Cohort Samples
-                             • Real-time Heatmap Opacity Alpha Slider
-                             • Printable Clinical Triage Slip (@media print)
+                          [ DICOM PACS Workstation UI & Headless CLI ]
+                          • Interactive Threshold Control & Clickable Ward Queue
+                          • Radiologist Concordance Sign-Off & Session X-API-Key
 ```
 
 ---
 
-## 20-Day Development Milestones
+## 30-Day Development Milestones
 
-Every milestone represents genuine development and verified commits pushed directly to `Syed-Abdus-Sabur`:
+Every milestone represents genuine executable code, verified tests, and commits pushed directly to `Syed-Abdus-Sabur`:
 
 | Day | Date | Milestone Title | Key Deliverables & Artifacts | Commit |
 | :---: | :---: | :--- | :--- | :---: |
-| **Day 1** | Nov 11 | Initial Project Structure | Repository layout, `.gitignore`, `requirements.txt` | `00a8f77` |
-| **Day 2** | Nov 12 | Dataset Documentation | Cataloged 5,856 pediatric X-rays, Kaggle data card | `7bbdf38` |
-| **Day 3** | Nov 13 | Dataset Inspection & Dimension Analysis | Resolution histograms, aspect ratio statistics, JSON report | `d4eb8e9` |
-| **Day 4** | Nov 14 | Data Integrity & Duplicate Detection | SHA256/MD5 deduplication, 0 corrupt images confirmed | `6e7c340` |
-| **Day 5** | Nov 15 | Exploratory Data Analysis & Visualizations | 4 publication-quality figures, 73% class imbalance analysis | `c602450` |
-| **Day 6** | Nov 16 | CNN Architecture Setup | `BaselineCNN`, `ResNet50Binary`, `DenseNet121Binary` | `27fcf4d` |
-| **Day 7** | Nov 17 | Stratified DataLoaders & ResNet50 Engine | Stratified train/val reconstitution, training pipeline | `2d997ef` |
-| **Day 8** | Nov 18 | Diagnostic Evaluation Module | Multi-metric evaluation, ROC/PR curves, confusion matrix | `0adeda8` |
-| **Day 9** | Nov 19 | Initial Model Training | Transfer learning warmup, training loss/accuracy curves | `ac70aa2` |
-| **Day 10** | Nov 20 | Model Comparison & Checkpoint Saving | ResNet-50 vs DenseNet-121 comparative benchmarking | `cafef21` |
-| **Day 11** | Nov 21 | Hyperparameter Tuning | Learning rate, dropout, weight decay grid search (Trial 1 won) | `1043555` |
-| **Day 12** | Nov 22 | Early Stopping & LR Scheduler | Enhanced early stopping with best weight rollback | `19781da` |
-| **Day 13** | Nov 23 | MLflow Experiment Tracking | Tracked 5 model lineage runs in MLflow 2.17.2 | `7d81c8b` |
-| **Day 14** | Nov 24 | Held-Out Test Evaluation & Calibration | Operating threshold locked at 0.57 $\rightarrow$ **97.9% recall** | `0ca750e` |
-| **Day 15** | Nov 25 | Final Model Selection & MCDA Analysis | Multi-Criteria Decision Analysis score 85.92/100 | `502de4f` |
-| **Day 16** | Nov 26 | Production Grad-CAM Implementation | Alveolar consolidation localization on DenseBlock-4 Layer 16 | `34c0973` |
-| **Day 17** | Nov 27 | FastAPI REST Backend Development | `/predict`, `/gradcam`, `/health`, `/metadata`, `/gradcam/image` | `3295cef` |
-| **Day 18** | Nov 28 | Radiology PACS Frontend Dashboard | Responsive PACS dark theme, cohort samples, opacity slider | `433c0b4` |
-| **Day 19** | Nov 29 | Complete System Testing & Bug Fixing | 52 automated tests passing, OpenMP thread safety, edge cases | `70c1264` |
-| **Day 20** | Nov 30 | Final Documentation & Project Handover | Comprehensive final report, root `README.md` overhaul | `HEAD` |
+| **Days 1–5** | Nov 11–15 | Project Init, Dataset Audit & EDA | Project layout, 5,856-image integrity audit, MD5 dedup, 4 EDA figures | `00a8f77`–`c602450` |
+| **Days 6–10** | Nov 16–20 | Architectures, Training & Benchmarking | `BaselineCNN`, `ResNet50`, `DenseNet121` (+19.3% recall vs ResNet) | `27fcf4d`–`cafef21` |
+| **Days 11–15** | Nov 21–25 | Tuning, MLflow, Calibration & Selection | Hyperparameter search, early stopping, MLflow, `0.57` threshold (97.9% recall), MCDA 85.92 | `1043555`–`502de4f` |
+| **Days 16–20** | Nov 26–30 | Grad-CAM, FastAPI, PACS UI, QA & Handover | Grad-CAM engine, FastAPI REST, PACS dark UI, 52 tests, final report | `34c0973`–`4d7e0ba` |
+| **Day 21** | Dec 1 | Containerization, Checkpoints & CI/CD | Checkpoint loader, `Dockerfile`, `docker-compose.yml`, GitHub Actions CI | `28a700d` |
+| **Day 22** | Dec 2 | Ward Batch Triage & Threshold Sync | `POST /predict/batch`, `/predict`↔`/gradcam` 0.57 sync, CSV queue export | `feb86b0` |
+| **Day 23** | Dec 3 | Radiographic IQA & Live Telemetry | `assess_radiograph_quality()`, `GET /metrics`, custom Grad-CAM query params | `5a50038` |
+| **CI Fix** | Dec 3 | MLflow Tracking Compatibility | `MLFLOW_ALLOW_FILE_STORE` + automatic SQLite tracking fallback | `004d5c2` |
+| **Day 24** | Dec 4 | Headless CLI & Counterfactual UI | `src/cli_predict.py`, UI target-class toggle, live `/metrics` modal | `d5f1a68` |
+| **Day 25** | Dec 5 | Uncertainty Alerts & Clinical JSON Audit | `BORDERLINE_MARGIN` (`±0.08`), configurable `?threshold=`, `POST /report/clinical` | `af8e1b6` |
+| **Day 26** | Dec 6 | Scan Provenance & Interactive Queue | `SHA-256` digest provenance, threshold slider, clickable batch queue review | `aa2eda4` |
+| **Day 27** | Dec 7 | Quantitative Saliency & Request Tracing | `compute_saliency_metrics()`, laterality/zone chips, `X-Request-ID` headers | `6adece3` |
+| **Day 28** | Dec 8 | Radiologist Concordance & API Security | `POST/GET /audit/feedback`, concordance UI card, optional `AXLERO_API_KEY` | `9600480` |
+| **Day 29** | Dec 9 | Durable JSONL Audit & Authenticated UI | `AXLERO_FEEDBACK_LOG_PATH` JSONL, `/audit/feedback/export` CSV, `sessionStorage` key | `7ca337c` |
+| **Day 30** | Dec 10 | 30-Day Production Release & Verification | Unified v1.5.0 docs, 9-stage `system_test.py`, release verification suite | `HEAD` |
 
 ---
 
@@ -135,173 +124,84 @@ Every milestone represents genuine development and verified commits pushed direc
 
 ```
 diagnostic-lab-image-classification/
+├── .github/workflows/ci.yml        # Automated Flake8 & Pytest GitHub Actions workflow
 ├── backend/
-│   ├── main.py                     # FastAPI REST API service & static dashboard mounting
-│   └── requirements.txt            # Microservice dependencies
-├── data/
-│   └── raw/chest_xray/             # Kaggle pediatric chest radiograph cohort (5,856 images)
-│       ├── train/                  # Training partition
-│       ├── val/                    # Validation partition
-│       └── test/                   # Held-out 624-patient test cohort
+│   ├── main.py                     # FastAPI v1.5.0 service, IQA, batch triage, Grad-CAM, audit & auth
+│   └── requirements.txt            # Standalone microservice & headless OpenCV dependencies
 ├── frontend/
-│   ├── index.html                  # Clinical radiology workstation dashboard UI
-│   ├── style.css                   # DICOM PACS dark theme & print stylesheet
-│   ├── script.js                   # Client controller: API client, drag-and-drop, opacity slider
-│   └── sample_images/              # Confirmed test radiographs for 1-click evaluation
-│       ├── sample_normal.jpeg
-│       ├── sample_pneumonia_bacteria.jpeg
-│       └── sample_pneumonia_virus.jpeg
-├── models/
-│   ├── best_hyperparameters.json   # Optimal hyperparameter search coordinates
-│   ├── experiment_runs.json        # MLflow lineage metadata across 5 runs
-│   ├── model_comparison.json       # ResNet-50 vs DenseNet-121 benchmark metrics
-│   ├── production_model_metadata.json # Locked DenseNet-121 production specs & threshold
-│   └── test_evaluation_metrics.json# Test cohort evaluation results
-├── notebooks/                      # Jupyter exploratory & validation workflows
-│   ├── 1_data_exploration.ipynb
-│   ├── 3_model_training.ipynb
-│   ├── 4_model_evaluation.ipynb
-│   └── 5_gradcam.ipynb
+│   ├── index.html                  # Clinical PACS dashboard with threshold slider, queue & sign-off UI
+│   ├── style.css                   # Dark PACS theme, responsive grids, print triage slip CSS
+│   ├── script.js                   # Authenticated API client, clickable queue, CSV/JSON export
+│   └── sample_images/              # Confirmed pediatric sample radiographs
+├── models/                         # JSON specs, comparison benchmarks & production metadata
+├── notebooks/                      # EDA, training, evaluation, and Grad-CAM notebooks
 ├── reports/
-│   ├── figures/                    # 18 publication-quality diagrams and visualizations
-│   │   ├── confusion_matrix.png
-│   │   ├── gradcam_clinical_grid.png
-│   │   ├── gradcam_sample_pneumonia.png
-│   │   ├── roc_pr_curves.png
-│   │   ├── system_test_summary.png
-│   │   └── threshold_tuning_curve.png
-│   ├── final_report.md             # Comprehensive Day 20 end-of-project report
-│   ├── backend_api_documentation.md
-│   ├── frontend_ui_documentation.md
-│   ├── system_testing_report.md
-│   └── system_test_results.json
+│   ├── figures/                    # Diagnostic plots & 9-stage verification chart
+│   ├── final_report.md             # Day 20 end-of-phase report
+│   ├── milestone_30day_handover.md # Day 30 full production release report
+│   └── backend_api_documentation.md# Full v1.5.0 API reference
 ├── src/
-│   ├── compare_models.py           # Model comparative benchmarking
-│   ├── dataset.py                  # PyTorch Dataset & stratified DataLoaders
-│   ├── evaluate.py                 # Multi-metric evaluation & threshold search
-│   ├── final_model_selection.py    # Multi-Criteria Decision Analysis (MCDA)
-│   ├── gradcam.py                  # Gradient-weighted Class Activation Mapping
-│   ├── model.py                    # PyTorch CNN model architectures
-│   ├── optimization.py             # Early stopping & ReduceLROnPlateau schedulers
-│   ├── preprocessing.py            # Image transformation & ImageNet standardization
-│   ├── system_test.py              # End-to-end 8-tier system integration verifier
-│   ├── tracking.py                 # MLflow experiment tracking suite
-│   ├── train.py                    # Model training engine
-│   ├── tune.py                     # Hyperparameter search engine
-│   └── utils.py                    # Device selection & reproducibility seeds
-├── tests/                          # 52 automated unit & integration tests across 13 modules
-│   ├── test_api.py
-│   ├── test_compare.py
-│   ├── test_dataset.py
-│   ├── test_evaluate.py
-│   ├── test_evaluation_pipeline.py
-│   ├── test_frontend.py
-│   ├── test_gradcam.py
-│   ├── test_model.py
-│   ├── test_model_selection.py
-│   ├── test_optimization.py
-│   ├── test_system_integration.py
-│   ├── test_tracking.py
-│   └── test_tune.py
-├── conftest.py                     # Thread safety hooks & pytest environment configuration
-├── requirements.txt                # Unified repository dependencies
-└── README.md                       # Top-level project documentation
+│   ├── cli_predict.py              # Standalone headless CLI triage & batch folder tool
+│   ├── gradcam.py                  # Grad-CAM engine & compute_saliency_metrics()
+│   ├── preprocessing.py            # ImageNet transforms & assess_radiograph_quality()
+│   ├── system_test.py              # 9-stage end-to-end diagnostic verifier
+│   ├── tracking.py                 # MLflow experiment tracker with SQLite fallback
+│   └── ...                         # Training, tuning, optimization, evaluation & model selection
+├── tests/                          # Automated unit & integration tests across 23 modules
+├── Dockerfile                      # Slim Python 3.10 production container image
+├── docker-compose.yml              # One-command API & dashboard orchestration
+├── conftest.py                     # OpenMP single-thread & MLflow safety hooks
+└── requirements.txt                # Unified Python dependencies
 ```
 
 ---
 
-## Quickstart & Installation
+## Quickstart, Docker & CLI Usage
 
-### 1. Clone the repository and checkout the verified branch
+### 1. Local Virtual Environment
 ```bash
 git clone https://github.com/arifuddin1854-svg/diagnostic-lab-image-classification.git
 cd diagnostic-lab-image-classification
 git checkout Syed-Abdus-Sabur
-```
-
-### 2. Create and activate a Python virtual environment
-```bash
-# Windows (PowerShell)
 python -m venv venv
-.\venv\Scripts\Activate.ps1
-
-# Linux / macOS
-python3 -m venv venv
-source venv/bin/activate
-```
-
-### 3. Install dependencies
-```bash
-pip install -r requirements.txt
-```
-
----
-
-## Running the Application
-
-### A. Launch the FastAPI Backend & PACS Dashboard
-```bash
+.\venv\Scripts\Activate.ps1   # Windows PowerShell
+pip install -r requirements.txt -r backend/requirements.txt
 python backend/main.py
-# Or with uvicorn directly:
-uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
 ```
-Once started:
-- **Interactive PACS Dashboard:** Open [http://localhost:8000/app/](http://localhost:8000/app/) (or [http://localhost:8000/dashboard](http://localhost:8000/dashboard))
-- **Interactive OpenAPI / Swagger Docs:** Open [http://localhost:8000/docs](http://localhost:8000/docs)
-- **API Health Check:** Open [http://localhost:8000/health](http://localhost:8000/health)
+Access the PACS Dashboard at [`http://localhost:8000/app/`](http://localhost:8000/app/) and Swagger API docs at [`http://localhost:8000/docs`](http://localhost:8000/docs).
 
-### B. Run the 8-Tier System Diagnostics Verifier
+### 2. Docker Compose Deployment
+```bash
+docker compose up --build
+```
+
+### 3. Headless CLI Triage Tool
+```bash
+python src/cli_predict.py --input frontend/sample_images --gradcam-dir outputs/gradcams --output-json outputs/triage.json --output-csv outputs/queue.csv
+```
+
+### 4. 9-Stage End-to-End System Verifier
 ```bash
 python src/system_test.py
 ```
-This runs an end-to-end automated audit across the environment, dataset, DenseNet-121 model, preprocessing, threshold calibration, Grad-CAM generation, REST API latencies, and edge-case error handling, saving [`reports/system_test_results.json`](reports/system_test_results.json) and [`reports/figures/system_test_summary.png`](reports/figures/system_test_summary.png).
 
 ---
 
-## API Reference & Schema
+## API Reference & Configuration
 
-| Endpoint | Method | Description | Request | Response |
-| :--- | :---: | :--- | :--- | :--- |
-| `/predict` | `POST` | Classifies radiograph using the 0.57 calibrated threshold | Multipart image `file` | Prediction (`NORMAL`/`PNEUMONIA`), confidence %, probabilities, risk tier, latency |
-| `/gradcam` | `POST` | Generates Grad-CAM activation heatmap & blended overlay | Multipart image `file` | Base64 PNG data URIs for raw Jet heatmap and blended overlay |
-| `/gradcam/image` | `POST` | Streams raw blended radiograph PNG | Multipart image `file` | Raw binary `image/png` stream |
-| `/health` | `GET` | Service health, compute device (`cpu`/`cuda`), uptime | None | Health status, model loaded flag, device |
-| `/metadata` | `GET` | Locked production model specifications and metrics | None | Architecture, classes, threshold (0.57), test recall (97.9%) |
-| `/app/` | `GET` | Serves the radiology workstation dashboard UI | None | Responsive HTML5/CSS3 application |
-| `/dashboard` | `GET` | Convenience redirect to `/app/` | None | `307 Temporary Redirect` to `/app/` |
-
----
-
-## Explainable AI (Grad-CAM) Visualizer
-
-To ensure that deep neural network inferences are clinically verifiable, Grad-CAM computes gradients on `backbone.features.denseblock4.denselayer16`:
-- **Warm Colors (Crimson, Orange, Yellow):** Feature activations contributing directly to the pneumonia prediction (correlating with alveolar infiltrates and bronchovascular opacities).
-- **Cool Colors (Deep Blue):** Background aerated lung parenchyma.
-- **Interactive Dashboard Slider:** Adjust blend opacity from 0% (pure patient radiograph) to 100% (full Jet heatmap) to inspect pulmonary markings beneath activation hotspots.
+See [`reports/backend_api_documentation.md`](reports/backend_api_documentation.md) for full schemas. Key runtime environment variables:
+- `AXLERO_API_KEY`: Optional secret enabling constant-time `X-API-Key` authentication on inference, Grad-CAM, audit export, and feedback endpoints.
+- `AXLERO_FEEDBACK_LOG_PATH`: Optional JSONL path for durable persistence of radiologist sign-offs across restarts.
+- `MLFLOW_ALLOW_FILE_STORE`: Set `"true"` by default in CI/tracking (`src/tracking.py` automatically falls back to SQLite if disallowed).
 
 ---
 
 ## Automated Testing & Quality Assurance
 
-Run the comprehensive pytest suite:
+Run the full automated test suite across all **23 test modules**:
 ```bash
-pytest
+python -m pytest tests/ -v --tb=short
 ```
-
-**Result:** **52 passed in under 20 seconds** across 13 test modules:
-- `tests/test_api.py`: FastAPI endpoints, status codes, schemas (7 tests)
-- `tests/test_compare.py`: Architecture benchmarking & metrics (3 tests)
-- `tests/test_dataset.py`: PyTorch DataLoaders & stratified splits (3 tests)
-- `tests/test_evaluate.py`: Confusion matrix & threshold metrics (3 tests)
-- `tests/test_evaluation_pipeline.py`: Pipeline evaluation integration (3 tests)
-- `tests/test_frontend.py`: HTML structure, CSS rules, JS endpoints (5 tests)
-- `tests/test_gradcam.py`: Activation maps, overlays, hooks (3 tests)
-- `tests/test_model.py`: Forward passes, shapes, parameter counts (5 tests)
-- `tests/test_model_selection.py`: Multi-Criteria Decision Analysis (4 tests)
-- `tests/test_optimization.py`: Early stopping rollback & schedulers (4 tests)
-- `tests/test_system_integration.py`: End-to-end user workflows & edge cases (6 tests)
-- `tests/test_tracking.py`: MLflow runs & artifact persistence (3 tests)
-- `tests/test_tune.py`: Hyperparameter grid search & trials (3 tests)
 
 ---
 

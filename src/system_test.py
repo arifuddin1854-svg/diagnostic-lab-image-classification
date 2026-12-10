@@ -325,6 +325,47 @@ def run_system_diagnostics() -> Dict[str, Any]:
         print(f"  \u2714 Edge case '{test_name}': {'Correctly Handled' if passed else 'Failed'}")
 
     # -------------------------------------------------------------------------
+    # 9. Production Capabilities Audit (Days 21-29)
+    # -------------------------------------------------------------------------
+    print("\n[Stage 9/9] Auditing Days 21-29 Production Features (IQA, Batch, Saliency, Tracing)...")
+    prod_checks: Dict[str, bool] = {}
+    with TestClient(app) as client:
+        buf = io.BytesIO()
+        sample_img.save(buf, format="JPEG")
+        img_bytes = buf.getvalue()
+
+        r_pred = client.post("/predict", files={"file": ("audit_sample.jpeg", img_bytes, "image/jpeg")})
+        p_json = r_pred.json()
+        prod_checks["trace_headers_present"] = (
+            "x-request-id" in r_pred.headers and "x-process-time-ms" in r_pred.headers
+        )
+        prod_checks["sha256_provenance_present"] = len(p_json.get("scan_sha256", "")) == 64
+        prod_checks["iqa_assessment_present"] = "quality_assessment" in p_json
+        prod_checks["borderline_margin_present"] = "borderline_flag" in p_json
+
+        r_cam = client.post("/gradcam", files={"file": ("audit_sample.jpeg", img_bytes, "image/jpeg")})
+        prod_checks["saliency_metrics_present"] = "saliency_metrics" in r_cam.json()
+
+        r_batch = client.post("/predict/batch", files=[("files", ("audit_sample.jpeg", img_bytes, "image/jpeg"))])
+        prod_checks["batch_triage_operational"] = r_batch.status_code == 200 and r_batch.json()["processed_count"] == 1
+
+        r_rep = client.post("/report/clinical", files={"file": ("audit_sample.jpeg", img_bytes, "image/jpeg")})
+        prod_checks["clinical_audit_json_operational"] = r_rep.status_code == 200
+
+        r_metrics = client.get("/metrics")
+        prod_checks["live_metrics_operational"] = r_metrics.status_code == 200 and r_metrics.json()["total_inferences"] >= 1
+
+        r_fb = client.get("/audit/feedback")
+        prod_checks["feedback_summary_operational"] = r_fb.status_code == 200
+
+    results["components"]["production_capabilities"] = {
+        **prod_checks,
+        "status": "PASSED" if all(prod_checks.values()) else "FAILED",
+    }
+    for check_name, passed in prod_checks.items():
+        print(f"  \u2714 Production check '{check_name}': {'Verified' if passed else 'Failed'}")
+
+    # -------------------------------------------------------------------------
     # Save Machine-Readable JSON Audit Report
     # -------------------------------------------------------------------------
     reports_dir = root_dir / "reports"
@@ -344,7 +385,7 @@ def run_system_diagnostics() -> Dict[str, Any]:
 
     plt.style.use("seaborn-v0_8-whitegrid" if "seaborn-v0_8-whitegrid" in plt.style.available else "default")
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-    fig.suptitle("Axlero Diagnostic Lab — End-to-End System Verification (Day 19)", fontsize=16, fontweight="bold", y=0.98)
+    fig.suptitle("Axlero Diagnostic Lab — End-to-End System Verification (Day 30 Release)", fontsize=16, fontweight="bold", y=0.98)
 
     # Panel 1: Component Readiness Matrix
     ax1 = axes[0, 0]
@@ -404,6 +445,7 @@ def run_system_diagnostics() -> Dict[str, Any]:
     ax4.set_ylim(0, 1.25)
     ax4.set_title("D. Edge Case Fault Tolerance & Exception Handling", fontweight="bold")
     ax4.set_ylabel("Handling Compliance (1.0 = Handled)")
+    ax4.set_xticks(range(len(tests_labels)))
     ax4.set_xticklabels(tests_labels, rotation=25, ha="right", fontsize=8.5)
     for bar in bars_edge:
         ax4.text(bar.get_x() + bar.get_width() / 2, 1.05, "HANDLED", ha="center", color="#0f172a", fontweight="bold", fontsize=8.5)

@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-11-29 21:06:39",
+  "timestamp": "2026-12-10 20:42:19",
   "components": {
     "environment": {
       "python_version": "3.8.5",
@@ -77,25 +77,37 @@
     "fault_tolerance": {
       "all_edge_cases_handled": true,
       "status": "PASSED"
+    },
+    "production_capabilities": {
+      "trace_headers_present": true,
+      "sha256_provenance_present": true,
+      "iqa_assessment_present": true,
+      "borderline_margin_present": true,
+      "saliency_metrics_present": true,
+      "batch_triage_operational": true,
+      "clinical_audit_json_operational": true,
+      "live_metrics_operational": true,
+      "feedback_summary_operational": true,
+      "status": "PASSED"
     }
   },
   "benchmarks": {
     "inference_latencies_ms": [
-      108.41,
-      106.56,
-      107.08,
-      102.24,
-      106.13,
-      103.67,
-      103.28,
-      102.9,
-      104.27,
-      105.08
+      116.71,
+      108.69,
+      109.78,
+      122.48,
+      111.94,
+      109.52,
+      113.89,
+      111.88,
+      136.84,
+      127.73
     ],
-    "latency_p50_ms": 104.68,
-    "latency_p95_ms": 107.81,
-    "latency_mean_ms": 104.96,
-    "throughput_req_per_sec": 9.53
+    "latency_p50_ms": 112.91,
+    "latency_p95_ms": 132.74,
+    "latency_mean_ms": 116.95,
+    "throughput_req_per_sec": 8.55
   },
   "edge_cases": {
     "empty_file_rejected": true,
