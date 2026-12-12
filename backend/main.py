@@ -32,7 +32,7 @@ if str(base_dir) not in sys.path:
 import cv2
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import numpy as np
 from PIL import Image, UnidentifiedImageError
@@ -460,8 +460,11 @@ async def root():
         "endpoints": {
             "dashboard": "/app",
             "health": "/health",
+            "health_live": "/health/live",
+            "health_ready": "/health/ready",
             "metadata": "/metadata",
             "metrics": "/metrics",
+            "metrics_prometheus": "/metrics/prometheus",
             "predict": "/predict [POST]",
             "predict_batch": "/predict/batch [POST]",
             "gradcam": "/gradcam [POST]",
@@ -488,6 +491,27 @@ async def health():
         uptime_since=app_state["start_time"] or datetime.now().isoformat(),
         version="1.5.0",
     )
+
+
+@app.get("/health/live", summary="Kubernetes Liveness Probe")
+async def health_live():
+    """Lightweight liveness check confirming process responsiveness."""
+    return {"status": "alive", "timestamp": datetime.now().isoformat()}
+
+
+@app.get("/health/ready", summary="Kubernetes Readiness Probe")
+async def health_ready():
+    """Readiness probe verifying DenseNet-121 model and Grad-CAM engine are loaded."""
+    if app_state.get("model") is None or app_state.get("gradcam") is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Inference model or Grad-CAM engine not yet initialized.",
+        )
+    return {
+        "status": "ready",
+        "model_loaded": True,
+        "weights_source": str(app_state.get("weights_source", "uninitialized")),
+    }
 
 
 @app.get("/metadata", summary="Production Model Specifications")
@@ -536,6 +560,50 @@ async def get_metrics():
         urgent_triage_rate_pct=urgent_rate,
         suboptimal_quality_count=int(metrics.get("suboptimal_quality_count", 0)),
         avg_latency_ms=avg_lat,
+    )
+
+
+@app.get("/metrics/prometheus", summary="Prometheus Text Exposition Metrics")
+async def get_prometheus_metrics():
+    """Export clinical inference, IQA, and concordance telemetry in Prometheus exposition format."""
+    metrics = app_state.get("metrics", {})
+    total = int(metrics.get("total_inferences", 0))
+    pneu = int(metrics.get("pneumonia_flagged", 0))
+    norm = int(metrics.get("normal_flagged", 0))
+    subopt = int(metrics.get("suboptimal_quality_count", 0))
+    cum_lat = float(metrics.get("cumulative_latency_ms", 0.0))
+    avg_lat = round(cum_lat / total, 2) if total > 0 else 0.0
+    model_ready = 1 if (app_state.get("model") is not None and app_state.get("gradcam") is not None) else 0
+    ckpt_loaded = 1 if app_state.get("checkpoint_loaded", False) else 0
+
+    fb_summary = build_feedback_summary()
+    lines = [
+        "# HELP axlero_model_ready Whether the DenseNet-121 model and Grad-CAM engine are loaded.",
+        "# TYPE axlero_model_ready gauge",
+        f"axlero_model_ready {model_ready}",
+        "# HELP axlero_checkpoint_loaded Whether fine-tuned checkpoint weights were loaded from disk.",
+        "# TYPE axlero_checkpoint_loaded gauge",
+        f"axlero_checkpoint_loaded {ckpt_loaded}",
+        "# HELP axlero_inferences_total Total radiograph inferences served.",
+        "# TYPE axlero_inferences_total counter",
+        f"axlero_inferences_total {total}",
+        "# HELP axlero_predictions_by_class_total Total predictions split by triage class.",
+        "# TYPE axlero_predictions_by_class_total counter",
+        f'axlero_predictions_by_class_total{{prediction="PNEUMONIA"}} {pneu}',
+        f'axlero_predictions_by_class_total{{prediction="NORMAL"}} {norm}',
+        "# HELP axlero_suboptimal_iqa_total Total suboptimal image quality warnings emitted.",
+        "# TYPE axlero_suboptimal_iqa_total counter",
+        f"axlero_suboptimal_iqa_total {subopt}",
+        "# HELP axlero_avg_latency_ms Running average inference latency in milliseconds.",
+        "# TYPE axlero_avg_latency_ms gauge",
+        f"axlero_avg_latency_ms {avg_lat}",
+        "# HELP axlero_clinician_concordance_pct Clinician-AI agreement rate percentage.",
+        "# TYPE axlero_clinician_concordance_pct gauge",
+        f"axlero_clinician_concordance_pct {fb_summary.concordance_rate_pct}",
+    ]
+    return PlainTextResponse(
+        content="\n".join(lines) + "\n",
+        media_type="text/plain; version=0.0.4; charset=utf-8",
     )
 
 

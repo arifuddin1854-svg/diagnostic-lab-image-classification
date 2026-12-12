@@ -355,6 +355,22 @@
             <span class="saliency-chip">Hotspot Area: <strong id="salCoverage">--%</strong></span>
           </div>
 
+          <!-- PACS Window/Level Radiograph Viewing Controls (Display Only) -->
+          <div class="pacs-window-bar" id="pacsWindowBar">
+            <div class="pacs-slider-group">
+              <label for="pacsBrightnessSlider">Brightness: <span id="pacsBrightnessVal">100%</span></label>
+              <input type="range" id="pacsBrightnessSlider" min="50" max="160" value="100" class="range-slider range-sm">
+            </div>
+            <div class="pacs-slider-group">
+              <label for="pacsContrastSlider">Contrast: <span id="pacsContrastVal">100%</span></label>
+              <input type="range" id="pacsContrastSlider" min="60" max="200" value="100" class="range-slider range-sm">
+            </div>
+            <div class="pacs-toggle-group">
+              <button type="button" class="btn btn-outline btn-sm" id="btnInvertRadiograph">Invert Film</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnResetPacsWindow">Reset W/L</button>
+            </div>
+          </div>
+
           <!-- Visualizer Display Area -->
           <div class="viewer-container">
             <!-- Mode 1: Overlay View -->

@@ -110,6 +110,14 @@
     btnSaveApiKey: document.getElementById("btnSaveApiKey"),
     apiKeyStatusText: document.getElementById("apiKeyStatusText"),
 
+    // PACS Window/Level Display Controls
+    pacsBrightnessSlider: document.getElementById("pacsBrightnessSlider"),
+    pacsBrightnessVal: document.getElementById("pacsBrightnessVal"),
+    pacsContrastSlider: document.getElementById("pacsContrastSlider"),
+    pacsContrastVal: document.getElementById("pacsContrastVal"),
+    btnInvertRadiograph: document.getElementById("btnInvertRadiograph"),
+    btnResetPacsWindow: document.getElementById("btnResetPacsWindow"),
+
     viewOverlay: document.getElementById("viewOverlay"),
     viewSideBySide: document.getElementById("viewSideBySide"),
     viewHeatmap: document.getElementById("viewHeatmap"),
@@ -1016,6 +1024,43 @@
 
     syncApiKeyStatusUi();
     refreshConcordanceSummary();
+
+    // PACS Window/Level Display Filters (Client View Only)
+    let invertActive = false;
+    function applyPacsWindowFilters() {
+      const br = el.pacsBrightnessSlider ? el.pacsBrightnessSlider.value : "100";
+      const ct = el.pacsContrastSlider ? el.pacsContrastSlider.value : "100";
+      if (el.pacsBrightnessVal) el.pacsBrightnessVal.textContent = `${br}%`;
+      if (el.pacsContrastVal) el.pacsContrastVal.textContent = `${ct}%`;
+
+      const filterStr = `brightness(${br}%) contrast(${ct}%) invert(${invertActive ? 100 : 0}%)`;
+      [el.overlayBaseImage, el.sbsOriginal, el.imagePreview].forEach(img => {
+        if (img) img.style.filter = filterStr;
+      });
+    }
+
+    if (el.pacsBrightnessSlider) {
+      el.pacsBrightnessSlider.addEventListener("input", applyPacsWindowFilters);
+    }
+    if (el.pacsContrastSlider) {
+      el.pacsContrastSlider.addEventListener("input", applyPacsWindowFilters);
+    }
+    if (el.btnInvertRadiograph) {
+      el.btnInvertRadiograph.addEventListener("click", () => {
+        invertActive = !invertActive;
+        el.btnInvertRadiograph.classList.toggle("btn-toggle-active", invertActive);
+        applyPacsWindowFilters();
+      });
+    }
+    if (el.btnResetPacsWindow) {
+      el.btnResetPacsWindow.addEventListener("click", () => {
+        invertActive = false;
+        if (el.pacsBrightnessSlider) el.pacsBrightnessSlider.value = "100";
+        if (el.pacsContrastSlider) el.pacsContrastSlider.value = "100";
+        if (el.btnInvertRadiograph) el.btnInvertRadiograph.classList.remove("btn-toggle-active");
+        applyPacsWindowFilters();
+      });
+    }
   }
 
   // =========================================================================
