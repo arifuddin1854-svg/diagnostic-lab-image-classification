@@ -179,6 +179,10 @@
             </button>
             <button class="btn btn-outline" id="btnClearAll">Reset</button>
           </div>
+          <label class="tta-toggle-row" for="ttaToggle" title="Average original and horizontally flipped scan probabilities">
+            <input type="checkbox" id="ttaToggle" />
+            <span>High-Precision TTA (2-View Flip Average)</span>
+          </label>
         </div>
 
         <!-- Clinical Operating Guidelines Note -->
@@ -366,8 +370,9 @@
               <input type="range" id="pacsContrastSlider" min="60" max="200" value="100" class="range-slider range-sm">
             </div>
             <div class="pacs-toggle-group">
-              <button type="button" class="btn btn-outline btn-sm" id="btnInvertRadiograph">Invert Film</button>
-              <button type="button" class="btn btn-outline btn-sm" id="btnResetPacsWindow">Reset W/L</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnZoomToggle" title="Toggle 1.5x radiograph zoom">Zoom 1.5x</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnInvertRadiograph" title="Shortcut: i">Invert Film (I)</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnResetPacsWindow" title="Shortcut: 0">Reset W/L (0)</button>
             </div>
           </div>
 

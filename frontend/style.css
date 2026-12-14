@@ -492,6 +492,24 @@ body {
   gap: 10px;
 }
 
+.tta-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 2px 4px;
+  user-select: none;
+}
+
+.tta-toggle-row input[type="checkbox"] {
+  accent-color: var(--color-brand);
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -1402,6 +1420,17 @@ body {
   border-color: var(--color-brand) !important;
   color: var(--color-brand) !important;
   background: rgba(14, 165, 233, 0.14) !important;
+}
+
+.blended-stage,
+.single-heatmap-img {
+  transition: transform 0.2s ease-out;
+}
+
+.blended-stage.viewer-zoomed,
+.single-heatmap-img.viewer-zoomed {
+  transform: scale(1.5);
+  transform-origin: center center;
 }
 
 /* --- Radiologist Sign-Off Card --- */

@@ -298,6 +298,8 @@ class PredictionResponse(BaseModel):
         "Standard calibrated triage protocol.",
         examples=["High-confidence triage classification."],
     )
+    tta_applied: bool = False
+    tta_pneumonia_spread: float = Field(0.0, examples=[0.0124])
     quality_assessment: QualityAssessment
     inference_time_ms: float = Field(..., examples=[48.2])
     disclaimer: str = Field(..., examples=[DISCLAIMER_TEXT])
@@ -330,6 +332,8 @@ class GradCAMResponse(BaseModel):
         "Standard calibrated triage protocol.",
         examples=["High-confidence triage classification."],
     )
+    tta_applied: bool = False
+    tta_pneumonia_spread: float = Field(0.0, examples=[0.0124])
     quality_assessment: QualityAssessment
     saliency_metrics: SaliencyMetrics = Field(default_factory=SaliencyMetrics)
     heatmap_base64: str = Field(..., description="Data URI for raw Grad-CAM activation heatmap")
@@ -629,8 +633,9 @@ def compute_uncertainty_advisory(
 def classify_pil_image(
     pil_image: Image.Image,
     threshold: float = CALIBRATED_THRESHOLD,
+    use_tta: bool = False,
 ) -> Dict[str, Any]:
-    """Run standardized DenseNet-121 inference with calibrated threshold."""
+    """Run standardized DenseNet-121 inference with optional 2-view horizontal-flip TTA."""
     model = app_state["model"]
     device = app_state["device"]
     if model is None:
@@ -640,12 +645,23 @@ def classify_pil_image(
         )
 
     input_tensor = preprocess_pil_image(pil_image, DEFAULT_IMAGE_SIZE).to(device)
-    with torch.no_grad():
-        logits = model(input_tensor)
-        probs = torch.softmax(logits, dim=1).cpu().numpy()[0]
-
-    prob_normal = float(probs[0])
-    prob_pneu = float(probs[1])
+    if use_tta:
+        flipped_pil = pil_image.transpose(Image.FLIP_LEFT_RIGHT)
+        flipped_tensor = preprocess_pil_image(flipped_pil, DEFAULT_IMAGE_SIZE).to(device)
+        batch_tensor = torch.cat([input_tensor, flipped_tensor], dim=0)
+        with torch.no_grad():
+            logits = model(batch_tensor)
+            batch_probs = torch.softmax(logits, dim=1).cpu().numpy()
+        prob_normal = float((batch_probs[0][0] + batch_probs[1][0]) / 2.0)
+        prob_pneu = float((batch_probs[0][1] + batch_probs[1][1]) / 2.0)
+        tta_spread = round(float(abs(batch_probs[0][1] - batch_probs[1][1])), 4)
+    else:
+        with torch.no_grad():
+            logits = model(input_tensor)
+            probs = torch.softmax(logits, dim=1).cpu().numpy()[0]
+        prob_normal = float(probs[0])
+        prob_pneu = float(probs[1])
+        tta_spread = 0.0
 
     if prob_pneu >= threshold:
         pred_label = "PNEUMONIA"
@@ -671,6 +687,8 @@ def classify_pil_image(
         "borderline_flag": borderline_flag,
         "distance_from_threshold": dist,
         "clinical_advisory": advisory,
+        "tta_applied": bool(use_tta),
+        "tta_pneumonia_spread": tta_spread,
     }
 
 
@@ -697,6 +715,7 @@ def resolve_gradcam_target_index(
 async def predict(
     file: UploadFile = File(...),
     threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
+    tta: bool = Query(False, description="Enable 2-view horizontal-flip Test-Time Augmentation averaging"),
     _: None = Depends(verify_api_key),
 ):
     """Accept a chest radiograph and return class prediction, confidence, and triage tier.
@@ -708,7 +727,7 @@ async def predict(
     pil_image = validate_uploaded_image(file, contents)
     scan_hash = compute_scan_sha256(contents)
     quality_dict = assess_radiograph_quality(pil_image)
-    result = classify_pil_image(pil_image, threshold=threshold)
+    result = classify_pil_image(pil_image, threshold=threshold, use_tta=tta)
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
     borderline_flag, dist, advisory = compute_uncertainty_advisory(result["prob_pneu"], threshold)
@@ -729,6 +748,8 @@ async def predict(
         borderline_flag=bool(result.get("borderline_flag", borderline_flag)),
         distance_from_threshold=float(result.get("distance_from_threshold", dist)),
         clinical_advisory=str(result.get("clinical_advisory", advisory)),
+        tta_applied=bool(result.get("tta_applied", tta)),
+        tta_pneumonia_spread=float(result.get("tta_pneumonia_spread", 0.0)),
         quality_assessment=QualityAssessment(**quality_dict),
         inference_time_ms=latency_ms,
         disclaimer=DISCLAIMER_TEXT,
@@ -739,6 +760,7 @@ async def predict(
 async def predict_batch(
     files: List[UploadFile] = File(...),
     threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
+    tta: bool = Query(False, description="Enable 2-view horizontal-flip Test-Time Augmentation averaging"),
     _: None = Depends(verify_api_key),
 ):
     """Classify up to 20 chest radiographs and return a risk-prioritized triage queue.
@@ -769,7 +791,7 @@ async def predict_batch(
             pil_image = validate_uploaded_image(upload, contents)
             scan_hash = compute_scan_sha256(contents)
             quality_dict = assess_radiograph_quality(pil_image)
-            res = classify_pil_image(pil_image, threshold=threshold)
+            res = classify_pil_image(pil_image, threshold=threshold, use_tta=tta)
             item_ms = round((time.perf_counter() - item_t0) * 1000.0, 2)
             borderline_flag, dist, advisory = compute_uncertainty_advisory(res["prob_pneu"], threshold)
             record_telemetry("batch", res["prediction"], item_ms, quality_dict["quality_status"])
@@ -789,6 +811,8 @@ async def predict_batch(
                     borderline_flag=bool(res.get("borderline_flag", borderline_flag)),
                     distance_from_threshold=float(res.get("distance_from_threshold", dist)),
                     clinical_advisory=str(res.get("clinical_advisory", advisory)),
+                    tta_applied=bool(res.get("tta_applied", tta)),
+                    tta_pneumonia_spread=float(res.get("tta_pneumonia_spread", 0.0)),
                     quality_assessment=QualityAssessment(**quality_dict),
                     inference_time_ms=item_ms,
                     disclaimer=DISCLAIMER_TEXT,
@@ -829,6 +853,7 @@ async def gradcam(
     alpha: float = Query(0.45, ge=0.0, le=1.0, description="Blend intensity for Grad-CAM overlay"),
     target_class: Optional[str] = Query(None, description="Optional class override: NORMAL or PNEUMONIA"),
     threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
+    tta: bool = Query(False, description="Enable 2-view horizontal-flip Test-Time Augmentation averaging"),
     _: None = Depends(verify_api_key),
 ):
     """Generate Grad-CAM activation heatmap synchronized with calibrated threshold."""
@@ -846,7 +871,7 @@ async def gradcam(
 
     quality_dict = assess_radiograph_quality(pil_image)
     # Synchronize default target class with calibrated decision boundary
-    clf = classify_pil_image(pil_image, threshold=threshold)
+    clf = classify_pil_image(pil_image, threshold=threshold, use_tta=tta)
     explained_idx, explained_name = resolve_gradcam_target_index(clf["pred_idx"], target_class)
 
     img_np = np.array(pil_image.resize(DEFAULT_IMAGE_SIZE))
@@ -887,6 +912,8 @@ async def gradcam(
         borderline_flag=bool(clf.get("borderline_flag", borderline_flag)),
         distance_from_threshold=float(clf.get("distance_from_threshold", dist)),
         clinical_advisory=str(clf.get("clinical_advisory", advisory)),
+        tta_applied=bool(clf.get("tta_applied", tta)),
+        tta_pneumonia_spread=float(clf.get("tta_pneumonia_spread", 0.0)),
         quality_assessment=QualityAssessment(**quality_dict),
         saliency_metrics=SaliencyMetrics(**saliency_dict),
         heatmap_base64=heatmap_b64,
@@ -941,6 +968,7 @@ async def gradcam_image(
 async def export_clinical_report(
     file: UploadFile = File(...),
     threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
+    tta: bool = Query(False, description="Enable 2-view horizontal-flip Test-Time Augmentation averaging"),
     _: None = Depends(verify_api_key),
 ):
     """Generate a structured, downloadable JSON clinical audit report with IQA and Grad-CAM."""
@@ -957,7 +985,7 @@ async def export_clinical_report(
         )
 
     quality_dict = assess_radiograph_quality(pil_image)
-    clf = classify_pil_image(pil_image, threshold=threshold)
+    clf = classify_pil_image(pil_image, threshold=threshold, use_tta=tta)
     img_np = np.array(pil_image.resize(DEFAULT_IMAGE_SIZE))
 
     heatmap, _, _ = gradcam_engine.generate_heatmap(
@@ -999,6 +1027,8 @@ async def export_clinical_report(
             "borderline_flag": bool(clf.get("borderline_flag", borderline_flag)),
             "distance_from_threshold": float(clf.get("distance_from_threshold", dist)),
             "clinical_advisory": str(clf.get("clinical_advisory", advisory)),
+            "tta_applied": bool(clf.get("tta_applied", tta)),
+            "tta_pneumonia_spread": float(clf.get("tta_pneumonia_spread", 0.0)),
         },
         "explainability": {
             "method": "Grad-CAM",

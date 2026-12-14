@@ -64,6 +64,7 @@
     btnPredictOnly: document.getElementById("btnPredictOnly"),
     btnGradcamOnly: document.getElementById("btnGradcamOnly"),
     btnClearAll: document.getElementById("btnClearAll"),
+    ttaToggle: document.getElementById("ttaToggle"),
     spinnerDual: document.getElementById("spinnerDual"),
 
     // Results / Triage
@@ -115,6 +116,7 @@
     pacsBrightnessVal: document.getElementById("pacsBrightnessVal"),
     pacsContrastSlider: document.getElementById("pacsContrastSlider"),
     pacsContrastVal: document.getElementById("pacsContrastVal"),
+    btnZoomToggle: document.getElementById("btnZoomToggle"),
     btnInvertRadiograph: document.getElementById("btnInvertRadiograph"),
     btnResetPacsWindow: document.getElementById("btnResetPacsWindow"),
 
@@ -374,7 +376,11 @@
     formData.append("file", state.currentFile);
 
     try {
-      const qs = new URLSearchParams({ threshold: state.operatingThreshold.toFixed(2) });
+      const ttaEnabled = Boolean(el.ttaToggle && el.ttaToggle.checked);
+      const qs = new URLSearchParams({
+        threshold: state.operatingThreshold.toFixed(2),
+        tta: ttaEnabled ? "true" : "false",
+      });
       const resp = await fetch(`${API_BASE_URL}/predict?${qs.toString()}`, {
         method: "POST",
         headers: getApiHeaders(),
@@ -411,14 +417,17 @@
     }
 
     const isPneumonia = data.prediction === "PNEUMONIA";
+    const ttaSuffix = data.tta_applied
+      ? ` \u2022 TTA Spread: ${(Number(data.tta_pneumonia_spread || 0) * 100).toFixed(1)}%`
+      : "";
     if (isPneumonia) {
       el.triageDecisionBox.className = "triage-decision-box pneumonia";
       el.triageTitle.textContent = "PNEUMONIA DETECTED";
-      el.triageRiskTier.textContent = `${data.risk_tier} \u2022 Calibrated Confidence: ${data.confidence_percentage}`;
+      el.triageRiskTier.textContent = `${data.risk_tier} \u2022 Calibrated Confidence: ${data.confidence_percentage}${ttaSuffix}`;
     } else {
       el.triageDecisionBox.className = "triage-decision-box normal";
       el.triageTitle.textContent = "NORMAL / NO INFILTRATE";
-      el.triageRiskTier.textContent = `${data.risk_tier} \u2022 Calibrated Confidence: ${data.confidence_percentage}`;
+      el.triageRiskTier.textContent = `${data.risk_tier} \u2022 Calibrated Confidence: ${data.confidence_percentage}${ttaSuffix}`;
     }
 
     // Probability Bars
@@ -543,7 +552,11 @@
 
     el.btnBatchUpload.disabled = true;
     try {
-      const qs = new URLSearchParams({ threshold: state.operatingThreshold.toFixed(2) });
+      const ttaEnabled = Boolean(el.ttaToggle && el.ttaToggle.checked);
+      const qs = new URLSearchParams({
+        threshold: state.operatingThreshold.toFixed(2),
+        tta: ttaEnabled ? "true" : "false",
+      });
       const resp = await fetch(`${API_BASE_URL}/predict/batch?${qs.toString()}`, {
         method: "POST",
         headers: getApiHeaders(),
@@ -610,7 +623,11 @@
     const formData = new FormData();
     formData.append("file", state.currentFile);
 
-    const params = new URLSearchParams({ threshold: state.operatingThreshold.toFixed(2) });
+    const ttaEnabled = Boolean(el.ttaToggle && el.ttaToggle.checked);
+    const params = new URLSearchParams({
+      threshold: state.operatingThreshold.toFixed(2),
+      tta: ttaEnabled ? "true" : "false",
+    });
     if (el.gradcamTargetSelect && el.gradcamTargetSelect.value) {
       params.set("target_class", el.gradcamTargetSelect.value);
     }
@@ -1025,8 +1042,9 @@
     syncApiKeyStatusUi();
     refreshConcordanceSummary();
 
-    // PACS Window/Level Display Filters (Client View Only)
+    // PACS Window/Level Display Filters & Zoom (Client View Only)
     let invertActive = false;
+    let zoomActive = false;
     function applyPacsWindowFilters() {
       const br = el.pacsBrightnessSlider ? el.pacsBrightnessSlider.value : "100";
       const ct = el.pacsContrastSlider ? el.pacsContrastSlider.value : "100";
@@ -1039,28 +1057,68 @@
       });
     }
 
+    function togglePacsInvert() {
+      invertActive = !invertActive;
+      if (el.btnInvertRadiograph) {
+        el.btnInvertRadiograph.classList.toggle("btn-toggle-active", invertActive);
+      }
+      applyPacsWindowFilters();
+    }
+
+    function togglePacsZoom() {
+      zoomActive = !zoomActive;
+      if (el.btnZoomToggle) {
+        el.btnZoomToggle.classList.toggle("btn-toggle-active", zoomActive);
+        el.btnZoomToggle.textContent = zoomActive ? "Zoom 1x" : "Zoom 1.5x";
+      }
+      if (el.blendedStage) el.blendedStage.classList.toggle("viewer-zoomed", zoomActive);
+      if (el.rawHeatmapImage) el.rawHeatmapImage.classList.toggle("viewer-zoomed", zoomActive);
+    }
+
+    function resetPacsViewerControls() {
+      invertActive = false;
+      zoomActive = false;
+      if (el.pacsBrightnessSlider) el.pacsBrightnessSlider.value = "100";
+      if (el.pacsContrastSlider) el.pacsContrastSlider.value = "100";
+      if (el.btnInvertRadiograph) el.btnInvertRadiograph.classList.remove("btn-toggle-active");
+      if (el.btnZoomToggle) {
+        el.btnZoomToggle.classList.remove("btn-toggle-active");
+        el.btnZoomToggle.textContent = "Zoom 1.5x";
+      }
+      if (el.blendedStage) el.blendedStage.classList.remove("viewer-zoomed");
+      if (el.rawHeatmapImage) el.rawHeatmapImage.classList.remove("viewer-zoomed");
+      applyPacsWindowFilters();
+    }
+
     if (el.pacsBrightnessSlider) {
       el.pacsBrightnessSlider.addEventListener("input", applyPacsWindowFilters);
     }
     if (el.pacsContrastSlider) {
       el.pacsContrastSlider.addEventListener("input", applyPacsWindowFilters);
     }
+    if (el.btnZoomToggle) {
+      el.btnZoomToggle.addEventListener("click", togglePacsZoom);
+    }
     if (el.btnInvertRadiograph) {
-      el.btnInvertRadiograph.addEventListener("click", () => {
-        invertActive = !invertActive;
-        el.btnInvertRadiograph.classList.toggle("btn-toggle-active", invertActive);
-        applyPacsWindowFilters();
-      });
+      el.btnInvertRadiograph.addEventListener("click", togglePacsInvert);
     }
     if (el.btnResetPacsWindow) {
-      el.btnResetPacsWindow.addEventListener("click", () => {
-        invertActive = false;
-        if (el.pacsBrightnessSlider) el.pacsBrightnessSlider.value = "100";
-        if (el.pacsContrastSlider) el.pacsContrastSlider.value = "100";
-        if (el.btnInvertRadiograph) el.btnInvertRadiograph.classList.remove("btn-toggle-active");
-        applyPacsWindowFilters();
-      });
+      el.btnResetPacsWindow.addEventListener("click", resetPacsViewerControls);
     }
+
+    // Radiologist keyboard hotkeys: 'i' toggles invert film, '0' resets W/L & zoom
+    document.addEventListener("keydown", (event) => {
+      const targetTag = event.target && event.target.tagName ? event.target.tagName.toLowerCase() : "";
+      if (targetTag === "input" || targetTag === "select" || targetTag === "textarea") return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+      const key = (event.key || "").toLowerCase();
+      if (key === "i") {
+        togglePacsInvert();
+      } else if (key === "0") {
+        resetPacsViewerControls();
+      }
+    });
   }
 
   // =========================================================================
