@@ -479,6 +479,8 @@
       prob_pneumonia: item.probabilities.PNEUMONIA,
       prob_normal: item.probabilities.NORMAL,
       calibrated_threshold: item.calibrated_threshold,
+      tta_applied: Boolean(item.tta_applied),
+      tta_pneumonia_spread: Number(item.tta_pneumonia_spread || 0),
       inference_time_ms: item.inference_time_ms,
     });
     // Sort urgent PNEUMONIA cases first by descending pneumonia probability
@@ -592,6 +594,8 @@
       "prob_pneumonia",
       "prob_normal",
       "calibrated_threshold",
+      "tta_applied",
+      "tta_pneumonia_spread",
       "inference_time_ms",
     ];
     const rows = state.triageQueue.map(r => [
@@ -603,6 +607,8 @@
       r.prob_pneumonia,
       r.prob_normal,
       r.calibrated_threshold,
+      Boolean(r.tta_applied),
+      Number(r.tta_pneumonia_spread || 0).toFixed(4),
       r.inference_time_ms,
     ].join(","));
     const csvContent = [headers.join(","), ...rows].join("\n");
@@ -804,11 +810,18 @@
       });
     });
 
-    // Counterfactual target class override re-run
+    // Counterfactual target class override & TTA live re-run
     if (el.gradcamTargetSelect) {
       el.gradcamTargetSelect.addEventListener("change", () => {
         if (state.currentFile && state.lastGradcam) {
           runGradcam();
+        }
+      });
+    }
+    if (el.ttaToggle) {
+      el.ttaToggle.addEventListener("change", () => {
+        if (state.currentFile && state.lastPrediction) {
+          runDualAnalysis();
         }
       });
     }
@@ -846,17 +859,50 @@
     });
 
     if (el.btnDownloadCaseJson) {
-      el.btnDownloadCaseJson.addEventListener("click", () => {
+      el.btnDownloadCaseJson.addEventListener("click", async () => {
         if (!state.lastPrediction) return;
-        const payload = {
-          generated_at: new Date().toISOString(),
-          triage_decision: state.lastPrediction,
-          explainability_summary: state.lastGradcam ? {
-            target_class_explained: state.lastGradcam.target_class_explained,
-            blend_alpha: state.lastGradcam.blend_alpha,
-            inference_time_ms: state.lastGradcam.inference_time_ms,
-          } : null,
-        };
+        let payload = null;
+        if (state.currentFile) {
+          el.btnDownloadCaseJson.disabled = true;
+          try {
+            const formData = new FormData();
+            formData.append("file", state.currentFile);
+            const ttaEnabled = Boolean(el.ttaToggle && el.ttaToggle.checked);
+            const alphaVal = el.opacitySlider ? (Number(el.opacitySlider.value) / 100).toFixed(2) : "0.45";
+            const params = new URLSearchParams({
+              threshold: state.operatingThreshold.toFixed(2),
+              tta: ttaEnabled ? "true" : "false",
+              alpha: alphaVal,
+            });
+            if (el.gradcamTargetSelect && el.gradcamTargetSelect.value) {
+              params.set("target_class", el.gradcamTargetSelect.value);
+            }
+            const resp = await fetch(`${API_BASE_URL}/report/clinical?${params.toString()}`, {
+              method: "POST",
+              headers: getApiHeaders(),
+              body: formData,
+            });
+            if (resp.ok) {
+              payload = await resp.json();
+            }
+          } catch (err) {
+            console.warn("[Frontend] Backend /report/clinical unavailable, using client audit fallback:", err);
+          } finally {
+            el.btnDownloadCaseJson.disabled = false;
+          }
+        }
+        if (!payload) {
+          payload = {
+            generated_at: new Date().toISOString(),
+            triage_decision: state.lastPrediction,
+            explainability_summary: state.lastGradcam ? {
+              target_class_explained: state.lastGradcam.target_class_explained,
+              blend_alpha: state.lastGradcam.blend_alpha,
+              saliency_metrics: state.lastGradcam.saliency_metrics || null,
+              inference_time_ms: state.lastGradcam.inference_time_ms,
+            } : null,
+          };
+        }
         const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");

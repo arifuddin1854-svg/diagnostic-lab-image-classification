@@ -538,6 +538,12 @@ async def metadata():
             "test_roc_auc": 0.7034,
             "test_f1_score": 0.7717,
         },
+        "capabilities": {
+            "tta_2view_flip": True,
+            "gradcam_saliency": True,
+            "clinical_audit_export": True,
+            "batch_triage_max_files": MAX_BATCH_FILES,
+        },
         "disclaimer": DISCLAIMER_TEXT,
     }
 
@@ -969,6 +975,8 @@ async def export_clinical_report(
     file: UploadFile = File(...),
     threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
     tta: bool = Query(False, description="Enable 2-view horizontal-flip Test-Time Augmentation averaging"),
+    alpha: float = Query(0.45, ge=0.0, le=1.0, description="Blend intensity for Grad-CAM overlay"),
+    target_class: Optional[str] = Query(None, description="Optional class override: NORMAL or PNEUMONIA"),
     _: None = Depends(verify_api_key),
 ):
     """Generate a structured, downloadable JSON clinical audit report with IQA and Grad-CAM."""
@@ -986,14 +994,15 @@ async def export_clinical_report(
 
     quality_dict = assess_radiograph_quality(pil_image)
     clf = classify_pil_image(pil_image, threshold=threshold, use_tta=tta)
+    explained_idx, explained_name = resolve_gradcam_target_index(clf["pred_idx"], target_class)
     img_np = np.array(pil_image.resize(DEFAULT_IMAGE_SIZE))
 
     heatmap, _, _ = gradcam_engine.generate_heatmap(
         clf["input_tensor"],
-        target_class=clf["pred_idx"],
+        target_class=explained_idx,
     )
     saliency_dict = compute_saliency_metrics(heatmap)
-    overlay = gradcam_engine.overlay_heatmap(img_np, heatmap, alpha=0.45)
+    overlay = gradcam_engine.overlay_heatmap(img_np, heatmap, alpha=alpha)
 
     heatmap_uint8 = np.uint8(255 * heatmap)
     heatmap_color_rgb = cv2.cvtColor(cv2.applyColorMap(heatmap_uint8, cv2.COLORMAP_JET), cv2.COLOR_BGR2RGB)
@@ -1033,6 +1042,8 @@ async def export_clinical_report(
         "explainability": {
             "method": "Grad-CAM",
             "target_layer": "backbone.features.denseblock4.denselayer16",
+            "target_class_explained": explained_name,
+            "blend_alpha": alpha,
             "saliency_metrics": saliency_dict,
             "heatmap_base64": image_array_to_base64(heatmap_color_rgb),
             "overlay_base64": image_array_to_base64(overlay),

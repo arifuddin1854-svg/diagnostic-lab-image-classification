@@ -12,6 +12,7 @@ Supports headless triage across a single radiograph or directory of chest X-rays
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -32,7 +33,7 @@ import numpy as np
 from PIL import Image
 import torch
 
-from src.gradcam import GradCAM
+from src.gradcam import GradCAM, compute_saliency_metrics
 from src.model import build_model, get_gradcam_target_layer
 from src.preprocessing import (
     DEFAULT_IMAGE_SIZE,
@@ -119,6 +120,7 @@ def run_cli_triage(
     output_json: Optional[Path] = None,
     output_csv: Optional[Path] = None,
     models_dir: Optional[Path] = None,
+    use_tta: bool = False,
 ) -> Dict[str, Any]:
     """Execute batch or single-file radiograph triage and return structured summary."""
     image_paths = discover_radiographs(input_path)
@@ -140,28 +142,44 @@ def run_cli_triage(
         for img_path in image_paths:
             t0 = time.perf_counter()
             try:
+                scan_sha256 = hashlib.sha256(img_path.read_bytes()).hexdigest()
                 with Image.open(img_path) as raw_img:
                     pil_img = raw_img.convert("RGB")
                 quality = assess_radiograph_quality(pil_img)
                 input_tensor = preprocess_pil_image(pil_img, DEFAULT_IMAGE_SIZE).to(device)
 
-                with torch.no_grad():
-                    logits = model(input_tensor)
-                    probs = torch.softmax(logits, dim=1).cpu().numpy()[0]
+                if use_tta:
+                    flipped_pil = pil_img.transpose(Image.FLIP_LEFT_RIGHT)
+                    flipped_tensor = preprocess_pil_image(flipped_pil, DEFAULT_IMAGE_SIZE).to(device)
+                    batch_tensor = torch.cat([input_tensor, flipped_tensor], dim=0)
+                    with torch.no_grad():
+                        logits = model(batch_tensor)
+                        batch_probs = torch.softmax(logits, dim=1).cpu().numpy()
+                    prob_normal = float((batch_probs[0][0] + batch_probs[1][0]) / 2.0)
+                    prob_pneu = float((batch_probs[0][1] + batch_probs[1][1]) / 2.0)
+                    tta_spread = round(float(abs(batch_probs[0][1] - batch_probs[1][1])), 4)
+                else:
+                    with torch.no_grad():
+                        logits = model(input_tensor)
+                        probs = torch.softmax(logits, dim=1).cpu().numpy()[0]
+                    prob_normal = float(probs[0])
+                    prob_pneu = float(probs[1])
+                    tta_spread = 0.0
 
-                prob_normal = float(probs[0])
-                prob_pneu = float(probs[1])
                 is_pneumonia = prob_pneu >= threshold
                 pred_label = "PNEUMONIA" if is_pneumonia else "NORMAL"
                 pred_idx = 1 if is_pneumonia else 0
                 conf = prob_pneu if is_pneumonia else prob_normal
                 risk_tier = "HIGH RISK (URGENT REVIEW)" if is_pneumonia else "STANDARD TRIAGE"
+                borderline_flag = abs(prob_pneu - threshold) <= 0.08
 
                 gradcam_output_path: Optional[str] = None
+                saliency_metrics: Optional[Dict[str, Any]] = None
                 if gradcam_engine is not None and gradcam_dir is not None:
                     heatmap, _, _ = gradcam_engine.generate_heatmap(
                         input_tensor, target_class=pred_idx
                     )
+                    saliency_metrics = compute_saliency_metrics(heatmap)
                     img_np = np.array(pil_img.resize(DEFAULT_IMAGE_SIZE))
                     overlay = gradcam_engine.overlay_heatmap(img_np, heatmap)
                     out_file = gradcam_dir / f"gradcam_{img_path.stem}.png"
@@ -173,14 +191,19 @@ def run_cli_triage(
                     {
                         "filename": img_path.name,
                         "filepath": str(img_path),
+                        "scan_sha256": scan_sha256,
                         "prediction": pred_label,
                         "risk_tier": risk_tier,
                         "confidence": round(conf, 4),
                         "prob_normal": round(prob_normal, 4),
                         "prob_pneumonia": round(prob_pneu, 4),
                         "calibrated_threshold": threshold,
+                        "borderline_flag": borderline_flag,
+                        "tta_applied": bool(use_tta),
+                        "tta_pneumonia_spread": tta_spread,
                         "quality_status": quality["quality_status"],
                         "quality_warnings": quality["warnings"],
+                        "saliency_metrics": saliency_metrics,
                         "gradcam_overlay_path": gradcam_output_path,
                         "inference_time_ms": latency_ms,
                     }
@@ -203,6 +226,7 @@ def run_cli_triage(
         "weights_source": weights_source,
         "compute_device": str(device),
         "calibrated_threshold": threshold,
+        "tta_enabled": bool(use_tta),
         "total_discovered": len(image_paths),
         "processed_count": len(results),
         "failed_count": len(errors),
@@ -222,14 +246,20 @@ def run_cli_triage(
         output_csv.parent.mkdir(parents=True, exist_ok=True)
         fieldnames = [
             "filename",
+            "scan_sha256",
             "prediction",
             "risk_tier",
             "confidence",
             "prob_pneumonia",
             "prob_normal",
             "calibrated_threshold",
+            "borderline_flag",
+            "tta_applied",
+            "tta_pneumonia_spread",
             "quality_status",
             "quality_warnings",
+            "saliency_laterality",
+            "saliency_zone",
             "inference_time_ms",
             "gradcam_overlay_path",
         ]
@@ -238,6 +268,9 @@ def run_cli_triage(
             writer.writeheader()
             for r in results:
                 row = {k: r.get(k) for k in fieldnames}
+                sal = r.get("saliency_metrics") or {}
+                row["saliency_laterality"] = sal.get("laterality", "")
+                row["saliency_zone"] = sal.get("vertical_zone", "")
                 row["quality_warnings"] = ";".join(r.get("quality_warnings", []))
                 writer.writerow(row)
 
@@ -278,6 +311,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional path to save urgency-sorted CSV triage queue.",
     )
+    parser.add_argument(
+        "--tta",
+        action="store_true",
+        help="Enable 2-view horizontal-flip Test-Time Augmentation averaging.",
+    )
     return parser
 
 
@@ -290,6 +328,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         gradcam_dir=args.gradcam_dir,
         output_json=args.output_json,
         output_csv=args.output_csv,
+        use_tta=args.tta,
     )
     print(
         f"[CLI TRIAGE] Processed {summary['processed_count']}/{summary['total_discovered']} "
