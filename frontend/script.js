@@ -94,6 +94,9 @@
     specTotalInferences: document.getElementById("specTotalInferences"),
     specUrgentRate: document.getElementById("specUrgentRate"),
     specAvgLatency: document.getElementById("specAvgLatency"),
+    specP95Latency: document.getElementById("specP95Latency"),
+    specTtaRequests: document.getElementById("specTtaRequests"),
+    specBorderlineCases: document.getElementById("specBorderlineCases"),
     specSuboptimalIqa: document.getElementById("specSuboptimalIqa"),
 
     // Radiologist Sign-Off Controls
@@ -220,6 +223,9 @@
       if (el.specTotalInferences) el.specTotalInferences.textContent = String(m.total_inferences);
       if (el.specUrgentRate) el.specUrgentRate.textContent = `${m.urgent_triage_rate_pct}%`;
       if (el.specAvgLatency) el.specAvgLatency.textContent = `${m.avg_latency_ms} ms`;
+      if (el.specP95Latency) el.specP95Latency.textContent = `${m.p95_latency_ms ?? 0} ms`;
+      if (el.specTtaRequests) el.specTtaRequests.textContent = String(m.tta_requests ?? 0);
+      if (el.specBorderlineCases) el.specBorderlineCases.textContent = String(m.borderline_flagged ?? 0);
       if (el.specSuboptimalIqa) el.specSuboptimalIqa.textContent = String(m.suboptimal_quality_count);
     } catch (err) {
       console.warn("[Frontend] Failed to fetch live metrics:", err);
@@ -239,10 +245,12 @@
   function handleImageFile(file) {
     if (!file) return;
 
-    // Validate type
-    const validTypes = ["image/jpeg", "image/png", "image/webp", "image/jpg"];
-    if (!validTypes.includes(file.type)) {
-      alert("Unsupported image format. Please select a valid JPEG, PNG, or WebP chest radiograph.");
+    // Validate type (including TIFF / 16-bit PNG chest radiographs)
+    const validTypes = ["image/jpeg", "image/png", "image/webp", "image/jpg", "image/tiff"];
+    const lowerName = (file.name || "").toLowerCase();
+    const hasTiffExt = lowerName.endsWith(".tif") || lowerName.endsWith(".tiff");
+    if (!validTypes.includes(file.type) && !hasTiffExt) {
+      alert("Unsupported image format. Please select a valid JPEG, PNG, TIFF, or WebP chest radiograph.");
       return;
     }
 

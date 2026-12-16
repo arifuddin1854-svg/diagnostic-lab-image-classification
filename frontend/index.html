@@ -81,7 +81,7 @@
 
         <!-- Drag & Drop Upload Dropzone -->
         <div class="dropzone" id="dropzone">
-          <input type="file" id="fileInput" accept="image/jpeg,image/png,image/jpg,image/webp" class="file-input-hidden">
+          <input type="file" id="fileInput" accept="image/jpeg,image/png,image/jpg,image/webp,image/tiff,.tif,.tiff" class="file-input-hidden">
           <div class="dropzone-content" id="dropzoneEmpty">
             <div class="dropzone-icon">
               <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -92,7 +92,7 @@
             </div>
             <p class="dropzone-title">Drag & Drop Patient Radiograph</p>
             <p class="dropzone-sub">or click to browse local filesystem</p>
-            <div class="dropzone-limits">Supported: JPEG, PNG, WebP &bull; Max: 15 MB &bull; Target: 224&times;224</div>
+            <div class="dropzone-limits">Supported: JPEG, PNG (8/16-bit), TIFF, WebP &bull; Max: 15 MB &bull; Target: 224&times;224</div>
           </div>
 
           <!-- Active Image Preview Container -->
@@ -509,7 +509,8 @@
               <tr><td>API Architecture:</td><td>FastAPI 0.115 / Starlette / Uvicorn (REST)</td></tr>
               <tr><td>Active Weights Provenance:</td><td><code id="specWeightsSource">--</code></td></tr>
               <tr><td>Session Inferences Logged:</td><td><strong id="specTotalInferences">0</strong> (<span id="specUrgentRate">0%</span> urgent rate)</td></tr>
-              <tr><td>Average API Latency:</td><td><strong id="specAvgLatency">-- ms</strong></td></tr>
+              <tr><td>Latency Telemetry (Avg / P95):</td><td><strong id="specAvgLatency">-- ms</strong> / <strong id="specP95Latency">-- ms</strong></td></tr>
+              <tr><td>2-View TTA / Borderline Cases:</td><td><strong id="specTtaRequests">0</strong> TTA &bull; <strong id="specBorderlineCases">0</strong> Borderline</td></tr>
               <tr><td>Suboptimal IQA Alerts:</td><td><strong id="specSuboptimalIqa">0</strong></td></tr>
               <tr>
                 <td>Lab Session API Key (Optional):</td>

@@ -46,12 +46,13 @@ from src.preprocessing import (
     assess_radiograph_quality,
     load_image,
     preprocess_pil_image,
+    standardize_pil_to_rgb,
 )
 from src.utils import get_device
 
 MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024  # 15 MB
 MAX_BATCH_FILES = 20
-ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/jpg", "image/webp"]
+ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/jpg", "image/webp", "image/tiff"]
 CALIBRATED_THRESHOLD = 0.57
 BORDERLINE_MARGIN = 0.08
 DISCLAIMER_TEXT = (
@@ -74,13 +75,23 @@ app_state: Dict[str, Any] = {
         "single_predictions": 0,
         "batch_predictions": 0,
         "gradcam_requests": 0,
+        "tta_requests": 0,
+        "borderline_flagged": 0,
         "pneumonia_flagged": 0,
         "normal_flagged": 0,
         "suboptimal_quality_count": 0,
         "cumulative_latency_ms": 0.0,
+        "latency_samples": [],
     },
     "feedback_log": [],
 }
+
+
+def compute_p95_latency(samples: List[float]) -> float:
+    """Return 95th percentile inference latency (ms) over recent recorded samples."""
+    if not samples:
+        return 0.0
+    return round(float(np.percentile(samples, 95)), 2)
 
 
 def record_telemetry(
@@ -88,6 +99,8 @@ def record_telemetry(
     prediction: str,
     latency_ms: float,
     quality_status: str,
+    tta_applied: bool = False,
+    borderline_flag: bool = False,
 ) -> None:
     """Update operational service metrics in app_state."""
     metrics = app_state.setdefault(
@@ -97,10 +110,13 @@ def record_telemetry(
             "single_predictions": 0,
             "batch_predictions": 0,
             "gradcam_requests": 0,
+            "tta_requests": 0,
+            "borderline_flagged": 0,
             "pneumonia_flagged": 0,
             "normal_flagged": 0,
             "suboptimal_quality_count": 0,
             "cumulative_latency_ms": 0.0,
+            "latency_samples": [],
         },
     )
     metrics["total_inferences"] += 1
@@ -111,6 +127,11 @@ def record_telemetry(
     elif kind == "gradcam":
         metrics["gradcam_requests"] += 1
 
+    if tta_applied:
+        metrics["tta_requests"] = int(metrics.get("tta_requests", 0)) + 1
+    if borderline_flag:
+        metrics["borderline_flagged"] = int(metrics.get("borderline_flagged", 0)) + 1
+
     if prediction == "PNEUMONIA":
         metrics["pneumonia_flagged"] += 1
     else:
@@ -120,6 +141,10 @@ def record_telemetry(
         metrics["suboptimal_quality_count"] += 1
 
     metrics["cumulative_latency_ms"] += float(latency_ms)
+    samples = metrics.setdefault("latency_samples", [])
+    samples.append(float(latency_ms))
+    if len(samples) > 200:
+        del samples[:-200]
 
 
 def load_production_model() -> Tuple[torch.nn.Module, GradCAM, torch.device]:
@@ -271,11 +296,14 @@ class MetricsResponse(BaseModel):
     single_predictions: int
     batch_predictions: int
     gradcam_requests: int
+    tta_requests: int = 0
+    borderline_flagged: int = 0
     pneumonia_flagged: int
     normal_flagged: int
     urgent_triage_rate_pct: float
     suboptimal_quality_count: int
     avg_latency_ms: float
+    p95_latency_ms: float = 0.0
 
 
 class PredictionProbabilities(BaseModel):
@@ -404,12 +432,12 @@ def validate_uploaded_image(file: UploadFile, contents: bytes) -> Image.Image:
     try:
         image = Image.open(io.BytesIO(contents))
         image.verify()  # Verify integrity
-        # Reopen after verify
-        image = Image.open(io.BytesIO(contents)).convert("RGB")
+        # Reopen after verify and normalize 16-bit HDR or grayscale inputs
+        image = standardize_pil_to_rgb(Image.open(io.BytesIO(contents)))
     except (UnidentifiedImageError, Exception) as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid or corrupted image format. Please upload a valid JPEG, PNG, or WebP image. Error: {str(e)}",
+            detail=f"Invalid or corrupted image format. Please upload a valid JPEG, PNG, WebP, or TIFF image. Error: {str(e)}",
         )
 
     # Validate minimum dimensions
@@ -558,6 +586,7 @@ async def get_metrics():
 
     urgent_rate = round((pneu / total) * 100.0, 2) if total > 0 else 0.0
     avg_lat = round(cum_lat / total, 2) if total > 0 else 0.0
+    p95_lat = compute_p95_latency(metrics.get("latency_samples", []))
 
     return MetricsResponse(
         uptime_since=app_state["start_time"] or datetime.now().isoformat(),
@@ -565,11 +594,14 @@ async def get_metrics():
         single_predictions=int(metrics.get("single_predictions", 0)),
         batch_predictions=int(metrics.get("batch_predictions", 0)),
         gradcam_requests=int(metrics.get("gradcam_requests", 0)),
+        tta_requests=int(metrics.get("tta_requests", 0)),
+        borderline_flagged=int(metrics.get("borderline_flagged", 0)),
         pneumonia_flagged=pneu,
         normal_flagged=int(metrics.get("normal_flagged", 0)),
         urgent_triage_rate_pct=urgent_rate,
         suboptimal_quality_count=int(metrics.get("suboptimal_quality_count", 0)),
         avg_latency_ms=avg_lat,
+        p95_latency_ms=p95_lat,
     )
 
 
@@ -580,9 +612,12 @@ async def get_prometheus_metrics():
     total = int(metrics.get("total_inferences", 0))
     pneu = int(metrics.get("pneumonia_flagged", 0))
     norm = int(metrics.get("normal_flagged", 0))
+    tta_count = int(metrics.get("tta_requests", 0))
+    borderline_count = int(metrics.get("borderline_flagged", 0))
     subopt = int(metrics.get("suboptimal_quality_count", 0))
     cum_lat = float(metrics.get("cumulative_latency_ms", 0.0))
     avg_lat = round(cum_lat / total, 2) if total > 0 else 0.0
+    p95_lat = compute_p95_latency(metrics.get("latency_samples", []))
     model_ready = 1 if (app_state.get("model") is not None and app_state.get("gradcam") is not None) else 0
     ckpt_loaded = 1 if app_state.get("checkpoint_loaded", False) else 0
 
@@ -597,6 +632,12 @@ async def get_prometheus_metrics():
         "# HELP axlero_inferences_total Total radiograph inferences served.",
         "# TYPE axlero_inferences_total counter",
         f"axlero_inferences_total {total}",
+        "# HELP axlero_tta_inferences_total Total inferences run with 2-view TTA enabled.",
+        "# TYPE axlero_tta_inferences_total counter",
+        f"axlero_tta_inferences_total {tta_count}",
+        "# HELP axlero_borderline_cases_total Total scans flagged within the borderline margin.",
+        "# TYPE axlero_borderline_cases_total counter",
+        f"axlero_borderline_cases_total {borderline_count}",
         "# HELP axlero_predictions_by_class_total Total predictions split by triage class.",
         "# TYPE axlero_predictions_by_class_total counter",
         f'axlero_predictions_by_class_total{{prediction="PNEUMONIA"}} {pneu}',
@@ -607,6 +648,9 @@ async def get_prometheus_metrics():
         "# HELP axlero_avg_latency_ms Running average inference latency in milliseconds.",
         "# TYPE axlero_avg_latency_ms gauge",
         f"axlero_avg_latency_ms {avg_lat}",
+        "# HELP axlero_p95_latency_ms 95th percentile recent inference latency in milliseconds.",
+        "# TYPE axlero_p95_latency_ms gauge",
+        f"axlero_p95_latency_ms {p95_lat}",
         "# HELP axlero_clinician_concordance_pct Clinician-AI agreement rate percentage.",
         "# TYPE axlero_clinician_concordance_pct gauge",
         f"axlero_clinician_concordance_pct {fb_summary.concordance_rate_pct}",
@@ -737,7 +781,16 @@ async def predict(
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
     borderline_flag, dist, advisory = compute_uncertainty_advisory(result["prob_pneu"], threshold)
-    record_telemetry("single", result["prediction"], latency_ms, quality_dict["quality_status"])
+    effective_borderline = bool(result.get("borderline_flag", borderline_flag))
+    effective_tta = bool(result.get("tta_applied", tta))
+    record_telemetry(
+        "single",
+        result["prediction"],
+        latency_ms,
+        quality_dict["quality_status"],
+        tta_applied=effective_tta,
+        borderline_flag=effective_borderline,
+    )
 
     return PredictionResponse(
         filename=file.filename or "uploaded_xray.jpeg",
@@ -800,7 +853,14 @@ async def predict_batch(
             res = classify_pil_image(pil_image, threshold=threshold, use_tta=tta)
             item_ms = round((time.perf_counter() - item_t0) * 1000.0, 2)
             borderline_flag, dist, advisory = compute_uncertainty_advisory(res["prob_pneu"], threshold)
-            record_telemetry("batch", res["prediction"], item_ms, quality_dict["quality_status"])
+            record_telemetry(
+                "batch",
+                res["prediction"],
+                item_ms,
+                quality_dict["quality_status"],
+                tta_applied=bool(res.get("tta_applied", tta)),
+                borderline_flag=bool(res.get("borderline_flag", borderline_flag)),
+            )
             results.append(
                 PredictionResponse(
                     filename=fname,
@@ -899,7 +959,14 @@ async def gradcam(
 
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     borderline_flag, dist, advisory = compute_uncertainty_advisory(clf["prob_pneu"], threshold)
-    record_telemetry("gradcam", clf["prediction"], latency_ms, quality_dict["quality_status"])
+    record_telemetry(
+        "gradcam",
+        clf["prediction"],
+        latency_ms,
+        quality_dict["quality_status"],
+        tta_applied=bool(clf.get("tta_applied", tta)),
+        borderline_flag=bool(clf.get("borderline_flag", borderline_flag)),
+    )
 
     return GradCAMResponse(
         filename=file.filename or "uploaded_xray.jpeg",

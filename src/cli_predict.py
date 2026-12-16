@@ -39,10 +39,11 @@ from src.preprocessing import (
     DEFAULT_IMAGE_SIZE,
     assess_radiograph_quality,
     preprocess_pil_image,
+    standardize_pil_to_rgb,
 )
 from src.utils import get_device
 
-SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"}
 DEFAULT_CALIBRATED_THRESHOLD = 0.57
 
 
@@ -144,7 +145,7 @@ def run_cli_triage(
             try:
                 scan_sha256 = hashlib.sha256(img_path.read_bytes()).hexdigest()
                 with Image.open(img_path) as raw_img:
-                    pil_img = raw_img.convert("RGB")
+                    pil_img = standardize_pil_to_rgb(raw_img)
                 quality = assess_radiograph_quality(pil_img)
                 input_tensor = preprocess_pil_image(pil_img, DEFAULT_IMAGE_SIZE).to(device)
 

@@ -22,13 +22,27 @@ IMAGENET_STD = [0.229, 0.224, 0.225]
 DEFAULT_IMAGE_SIZE = (224, 224)
 
 
+def standardize_pil_to_rgb(img: Image.Image) -> Image.Image:
+    """Convert any PIL radiograph (including 16-bit 'I;16'/'I' or float 'F') to 8-bit RGB."""
+    if img.mode.startswith("I") or img.mode == "F":
+        arr = np.asarray(img, dtype=np.float32)
+        arr_min = float(np.min(arr))
+        arr_max = float(np.max(arr))
+        if arr_max > arr_min:
+            scaled = ((arr - arr_min) / (arr_max - arr_min) * 255.0).clip(0, 255).astype(np.uint8)
+        else:
+            scaled = np.zeros(arr.shape, dtype=np.uint8)
+        return Image.fromarray(scaled, mode="L").convert("RGB")
+    return img.convert("RGB")
+
+
 def load_image(image_path: Union[str, Path]) -> Image.Image:
     """Load an image from disk and standardize to 3-channel RGB.
 
-    Handles single-channel grayscale ('L'), RGBA, and palette-based formats.
+    Handles 16-bit grayscale ('I;16'), single-channel grayscale ('L'), RGBA, and palette formats.
     """
     with Image.open(image_path) as img:
-        img_rgb = img.convert("RGB")
+        img_rgb = standardize_pil_to_rgb(img)
     return img_rgb
 
 
@@ -95,7 +109,7 @@ def preprocess_pil_image(img: Image.Image, image_size: Tuple[int, int] = DEFAULT
         PyTorch tensor of shape (1, 3, H, W).
     """
     transform = get_eval_transforms(image_size)
-    tensor = transform(img.convert("RGB"))
+    tensor = transform(standardize_pil_to_rgb(img))
     return tensor.unsqueeze(0)
 
 
@@ -106,7 +120,7 @@ def assess_radiograph_quality(img: Image.Image) -> Dict[str, Any]:
     Emits structured diagnostic warnings without blocking emergency triage inference.
     """
     width, height = img.size
-    gray_arr = np.asarray(img.convert("L"), dtype=np.float32)
+    gray_arr = np.asarray(standardize_pil_to_rgb(img).convert("L"), dtype=np.float32)
 
     mean_brightness = float(np.mean(gray_arr))
     std_contrast = float(np.std(gray_arr))
