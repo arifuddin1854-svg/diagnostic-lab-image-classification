@@ -88,6 +88,7 @@
     opacitySlider: document.getElementById("opacitySlider"),
     opacityLabel: document.getElementById("opacityLabel"),
     gradcamTargetSelect: document.getElementById("gradcamTargetSelect"),
+    gradcamColormapSelect: document.getElementById("gradcamColormapSelect"),
 
     // Live Telemetry Modal Fields
     specWeightsSource: document.getElementById("specWeightsSource"),
@@ -645,6 +646,9 @@
     if (el.gradcamTargetSelect && el.gradcamTargetSelect.value) {
       params.set("target_class", el.gradcamTargetSelect.value);
     }
+    if (el.gradcamColormapSelect && el.gradcamColormapSelect.value) {
+      params.set("colormap", el.gradcamColormapSelect.value);
+    }
     const qs = params.toString();
     const url = qs ? `${API_BASE_URL}/gradcam?${qs}` : `${API_BASE_URL}/gradcam`;
 
@@ -818,9 +822,16 @@
       });
     });
 
-    // Counterfactual target class override & TTA live re-run
+    // Counterfactual target class override, colormap & TTA live re-run
     if (el.gradcamTargetSelect) {
       el.gradcamTargetSelect.addEventListener("change", () => {
+        if (state.currentFile && state.lastGradcam) {
+          runGradcam();
+        }
+      });
+    }
+    if (el.gradcamColormapSelect) {
+      el.gradcamColormapSelect.addEventListener("change", () => {
         if (state.currentFile && state.lastGradcam) {
           runGradcam();
         }
@@ -884,6 +895,9 @@
             });
             if (el.gradcamTargetSelect && el.gradcamTargetSelect.value) {
               params.set("target_class", el.gradcamTargetSelect.value);
+            }
+            if (el.gradcamColormapSelect && el.gradcamColormapSelect.value) {
+              params.set("colormap", el.gradcamColormapSelect.value);
             }
             const resp = await fetch(`${API_BASE_URL}/report/clinical?${params.toString()}`, {
               method: "POST",

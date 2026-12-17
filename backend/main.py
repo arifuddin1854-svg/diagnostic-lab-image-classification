@@ -39,7 +39,12 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 import torch
 
-from src.gradcam import GradCAM, compute_saliency_metrics
+from src.gradcam import (
+    GradCAM,
+    colorize_heatmap_rgb,
+    compute_saliency_metrics,
+    resolve_gradcam_colormap,
+)
 from src.model import build_model, get_gradcam_target_layer
 from src.preprocessing import (
     DEFAULT_IMAGE_SIZE,
@@ -349,6 +354,7 @@ class GradCAMResponse(BaseModel):
     prediction: str = Field(..., examples=["PNEUMONIA"])
     target_class_explained: str = Field("PNEUMONIA", examples=["PNEUMONIA"])
     blend_alpha: float = Field(0.45, examples=[0.45])
+    colormap: str = Field("jet", examples=["jet"])
     confidence: float = Field(..., examples=[0.962])
     confidence_percentage: str = Field(..., examples=["96.2%"])
     probabilities: PredictionProbabilities
@@ -742,6 +748,17 @@ def classify_pil_image(
     }
 
 
+def resolve_api_colormap(colormap: str) -> Tuple[str, int]:
+    """Validate Grad-CAM colormap query parameter and map to OpenCV constant."""
+    try:
+        return resolve_gradcam_colormap(colormap)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        )
+
+
 def resolve_gradcam_target_index(
     default_pred_idx: int,
     target_class: Optional[str],
@@ -920,9 +937,11 @@ async def gradcam(
     target_class: Optional[str] = Query(None, description="Optional class override: NORMAL or PNEUMONIA"),
     threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
     tta: bool = Query(False, description="Enable 2-view horizontal-flip Test-Time Augmentation averaging"),
+    colormap: str = Query("jet", description="Heatmap colormap: jet, viridis, inferno, or turbo"),
     _: None = Depends(verify_api_key),
 ):
     """Generate Grad-CAM activation heatmap synchronized with calibrated threshold."""
+    cmap_name, cmap_code = resolve_api_colormap(colormap)
     t0 = time.perf_counter()
     contents = await file.read()
     pil_image = validate_uploaded_image(file, contents)
@@ -947,12 +966,8 @@ async def gradcam(
         target_class=explained_idx,
     )
     saliency_dict = compute_saliency_metrics(heatmap)
-    overlay = gradcam_engine.overlay_heatmap(img_np, heatmap, alpha=alpha)
-
-    # Colorize raw heatmap for standalone visualization
-    heatmap_uint8 = np.uint8(255 * heatmap)
-    heatmap_color_bgr = cv2.applyColorMap(heatmap_uint8, cv2.COLORMAP_JET)
-    heatmap_color_rgb = cv2.cvtColor(heatmap_color_bgr, cv2.COLOR_BGR2RGB)
+    overlay = gradcam_engine.overlay_heatmap(img_np, heatmap, alpha=alpha, colormap=cmap_code)
+    heatmap_color_rgb = colorize_heatmap_rgb(heatmap, colormap=cmap_code)
 
     heatmap_b64 = image_array_to_base64(heatmap_color_rgb)
     overlay_b64 = image_array_to_base64(overlay)
@@ -974,6 +989,7 @@ async def gradcam(
         prediction=clf["prediction"],
         target_class_explained=explained_name,
         blend_alpha=alpha,
+        colormap=cmap_name,
         confidence=round(clf["confidence"], 4),
         confidence_percentage=f"{clf['confidence'] * 100.0:.1f}%",
         probabilities=PredictionProbabilities(
@@ -1002,9 +1018,11 @@ async def gradcam_image(
     alpha: float = Query(0.45, ge=0.0, le=1.0, description="Blend intensity for Grad-CAM overlay"),
     target_class: Optional[str] = Query(None, description="Optional class override: NORMAL or PNEUMONIA"),
     threshold: float = Query(CALIBRATED_THRESHOLD, ge=0.05, le=0.95, description="Operating decision threshold"),
+    colormap: str = Query("jet", description="Heatmap colormap: jet, viridis, inferno, or turbo"),
     _: None = Depends(verify_api_key),
 ):
     """Return raw PNG binary streaming response of the superimposed Grad-CAM radiograph."""
+    _, cmap_code = resolve_api_colormap(colormap)
     contents = await file.read()
     pil_image = validate_uploaded_image(file, contents)
 
@@ -1023,7 +1041,7 @@ async def gradcam_image(
         clf["input_tensor"],
         target_class=explained_idx,
     )
-    overlay = gradcam_engine.overlay_heatmap(img_np, heatmap, alpha=alpha)
+    overlay = gradcam_engine.overlay_heatmap(img_np, heatmap, alpha=alpha, colormap=cmap_code)
 
     bgr_overlay = cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR)
     success, buffer = cv2.imencode(".png", bgr_overlay)
@@ -1044,9 +1062,11 @@ async def export_clinical_report(
     tta: bool = Query(False, description="Enable 2-view horizontal-flip Test-Time Augmentation averaging"),
     alpha: float = Query(0.45, ge=0.0, le=1.0, description="Blend intensity for Grad-CAM overlay"),
     target_class: Optional[str] = Query(None, description="Optional class override: NORMAL or PNEUMONIA"),
+    colormap: str = Query("jet", description="Heatmap colormap: jet, viridis, inferno, or turbo"),
     _: None = Depends(verify_api_key),
 ):
     """Generate a structured, downloadable JSON clinical audit report with IQA and Grad-CAM."""
+    cmap_name, cmap_code = resolve_api_colormap(colormap)
     t0 = time.perf_counter()
     contents = await file.read()
     pil_image = validate_uploaded_image(file, contents)
@@ -1069,10 +1089,8 @@ async def export_clinical_report(
         target_class=explained_idx,
     )
     saliency_dict = compute_saliency_metrics(heatmap)
-    overlay = gradcam_engine.overlay_heatmap(img_np, heatmap, alpha=alpha)
-
-    heatmap_uint8 = np.uint8(255 * heatmap)
-    heatmap_color_rgb = cv2.cvtColor(cv2.applyColorMap(heatmap_uint8, cv2.COLORMAP_JET), cv2.COLOR_BGR2RGB)
+    overlay = gradcam_engine.overlay_heatmap(img_np, heatmap, alpha=alpha, colormap=cmap_code)
+    heatmap_color_rgb = colorize_heatmap_rgb(heatmap, colormap=cmap_code)
     borderline_flag, dist, advisory = compute_uncertainty_advisory(clf["prob_pneu"], threshold)
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
@@ -1111,6 +1129,7 @@ async def export_clinical_report(
             "target_layer": "backbone.features.denseblock4.denselayer16",
             "target_class_explained": explained_name,
             "blend_alpha": alpha,
+            "colormap": cmap_name,
             "saliency_metrics": saliency_dict,
             "heatmap_base64": image_array_to_base64(heatmap_color_rgb),
             "overlay_base64": image_array_to_base64(overlay),
@@ -1126,9 +1145,14 @@ async def export_clinical_report(
     )
 
 
-def build_feedback_summary() -> AuditFeedbackSummary:
-    """Compute clinician concordance rates from logged verification entries."""
-    log: List[Dict[str, Any]] = app_state.setdefault("feedback_log", [])
+def build_feedback_summary(scan_sha256: Optional[str] = None) -> AuditFeedbackSummary:
+    """Compute clinician concordance rates, optionally filtered to a single scan SHA-256 digest."""
+    raw_log: List[Dict[str, Any]] = app_state.setdefault("feedback_log", [])
+    if scan_sha256 and scan_sha256.strip():
+        target_hash = scan_sha256.strip().lower()
+        log = [item for item in raw_log if str(item.get("scan_sha256", "")).strip().lower() == target_hash]
+    else:
+        log = raw_log
     total = len(log)
     agree = sum(1 for item in log if item["clinician_verdict"] == "AGREE")
     disagree = sum(1 for item in log if item["clinician_verdict"] == "DISAGREE")
@@ -1198,9 +1222,11 @@ async def submit_audit_feedback(
 
 
 @app.get("/audit/feedback", response_model=AuditFeedbackSummary, summary="Get Clinician Concordance Summary")
-async def get_audit_feedback():
+async def get_audit_feedback(
+    scan_sha256: Optional[str] = Query(None, description="Optional SHA-256 scan digest filter"),
+):
     """Return radiologist verification concordance metrics and recent sign-off entries."""
-    return build_feedback_summary()
+    return build_feedback_summary(scan_sha256=scan_sha256)
 
 
 @app.get("/audit/feedback/export", summary="Export Radiologist Verification Sign-Off Audit CSV")

@@ -39,6 +39,29 @@ from src.utils import get_device
 
 CLASS_NAMES = ["NORMAL", "PNEUMONIA"]
 
+GRADCAM_COLORMAPS: Dict[str, int] = {
+    "jet": cv2.COLORMAP_JET,
+    "viridis": cv2.COLORMAP_VIRIDIS,
+    "inferno": cv2.COLORMAP_INFERNO,
+    "turbo": cv2.COLORMAP_TURBO,
+}
+
+
+def resolve_gradcam_colormap(name: str = "jet") -> Tuple[str, int]:
+    """Resolve a human-friendly Grad-CAM colormap name into its OpenCV colormap id."""
+    normalized = (name or "jet").strip().lower()
+    if normalized not in GRADCAM_COLORMAPS:
+        supported = ", ".join(sorted(GRADCAM_COLORMAPS.keys()))
+        raise ValueError(f"Unsupported colormap '{name}'. Choose one of: {supported}")
+    return normalized, GRADCAM_COLORMAPS[normalized]
+
+
+def colorize_heatmap_rgb(heatmap: np.ndarray, colormap: int = cv2.COLORMAP_JET) -> np.ndarray:
+    """Convert normalized [0, 1] 2D saliency matrix into an RGB uint8 colorized heatmap."""
+    heatmap_uint8 = np.uint8(255 * np.clip(heatmap, 0.0, 1.0))
+    heatmap_color_bgr = cv2.applyColorMap(heatmap_uint8, colormap)
+    return cv2.cvtColor(heatmap_color_bgr, cv2.COLOR_BGR2RGB)
+
 
 class GradCAM:
     """Production Grad-CAM Engine for Convolutional Neural Networks."""
@@ -147,13 +170,7 @@ class GradCAM:
         """Blend 2D normalized heatmap over RGB radiograph."""
         h, w = image_rgb.shape[:2]
         heatmap_resized = cv2.resize(heatmap, (w, h))
-
-        # Convert to 8-bit [0, 255]
-        heatmap_uint8 = np.uint8(255 * heatmap_resized)
-
-        # Colorize
-        heatmap_color = cv2.applyColorMap(heatmap_uint8, colormap)
-        heatmap_color_rgb = cv2.cvtColor(heatmap_color, cv2.COLOR_BGR2RGB)
+        heatmap_color_rgb = colorize_heatmap_rgb(heatmap_resized, colormap=colormap)
 
         # Blend
         blended = cv2.addWeighted(image_rgb, 1.0 - alpha, heatmap_color_rgb, alpha, 0)
