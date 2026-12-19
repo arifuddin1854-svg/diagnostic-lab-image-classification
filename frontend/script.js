@@ -109,6 +109,7 @@
     reviewerNotesInput: document.getElementById("reviewerNotesInput"),
     btnSubmitFeedback: document.getElementById("btnSubmitFeedback"),
     feedbackStatusBanner: document.getElementById("feedbackStatusBanner"),
+    priorScanAuditBanner: document.getElementById("priorScanAuditBanner"),
 
     // Optional Session API Key Controls
     apiKeyInput: document.getElementById("apiKeyInput"),
@@ -135,6 +136,7 @@
     sbsOriginal: document.getElementById("sbsOriginal"),
     sbsOverlay: document.getElementById("sbsOverlay"),
     sbsHeatmap: document.getElementById("sbsHeatmap"),
+    sbsHeatmapLabel: document.getElementById("sbsHeatmapLabel"),
     rawHeatmapImage: document.getElementById("rawHeatmapImage"),
 
     saliencyMetricsBar: document.getElementById("saliencyMetricsBar"),
@@ -155,6 +157,7 @@
     queueStandardCount: document.getElementById("queueStandardCount"),
     triageQueueBody: document.getElementById("triageQueueBody"),
     btnExportCsv: document.getElementById("btnExportCsv"),
+    btnExportQueueJson: document.getElementById("btnExportQueueJson"),
     btnClearQueue: document.getElementById("btnClearQueue"),
 
     // Threshold Simulation Control
@@ -342,6 +345,10 @@
     if (el.feedbackStatusBanner) {
       el.feedbackStatusBanner.classList.add("hidden");
     }
+    if (el.priorScanAuditBanner) {
+      el.priorScanAuditBanner.classList.add("hidden");
+      el.priorScanAuditBanner.textContent = "";
+    }
   }
 
   function resetGradcamDisplay() {
@@ -470,7 +477,30 @@
       el.feedbackStatusBanner.classList.add("hidden");
     }
 
+    if (data.scan_sha256) {
+      checkPriorScanAudit(data.scan_sha256);
+    }
+
     addToTriageQueue(data, state.currentFile);
+  }
+
+  async function checkPriorScanAudit(scanSha256) {
+    if (!el.priorScanAuditBanner || !scanSha256) return;
+    try {
+      const resp = await fetch(`${API_BASE_URL}/audit/feedback?scan_sha256=${encodeURIComponent(scanSha256)}`);
+      if (!resp.ok) return;
+      const summary = await resp.json();
+      if (summary.total_reviews > 0 && summary.recent_reviews && summary.recent_reviews.length > 0) {
+        const latest = summary.recent_reviews[0];
+        el.priorScanAuditBanner.textContent =
+          `Prior Audit History (${summary.total_reviews} review(s)): Latest ${latest.clinician_verdict} -> ${latest.final_clinical_label} by ${latest.reviewer_id}`;
+        el.priorScanAuditBanner.classList.remove("hidden");
+      } else {
+        el.priorScanAuditBanner.classList.add("hidden");
+      }
+    } catch (err) {
+      console.warn("[Frontend] Prior scan audit lookup failed:", err);
+    }
   }
 
   function addToTriageQueue(item, sourceFile) {
@@ -511,6 +541,7 @@
     if (el.queueUrgentCount) el.queueUrgentCount.textContent = String(urgentCount);
     if (el.queueStandardCount) el.queueStandardCount.textContent = String(standardCount);
     if (el.btnExportCsv) el.btnExportCsv.disabled = queue.length === 0;
+    if (el.btnExportQueueJson) el.btnExportQueueJson.disabled = queue.length === 0;
     if (el.btnClearQueue) el.btnClearQueue.disabled = queue.length === 0;
 
     if (!el.triageQueueBody) return;
@@ -632,6 +663,27 @@
     URL.revokeObjectURL(url);
   }
 
+  function exportQueueJson() {
+    if (state.triageQueue.length === 0) return;
+    const urgentCount = state.triageQueue.filter(q => q.prediction === "PNEUMONIA").length;
+    const payload = {
+      exported_at: new Date().toISOString(),
+      total_cases: state.triageQueue.length,
+      urgent_pneumonia_count: urgentCount,
+      standard_triage_count: state.triageQueue.length - urgentCount,
+      queue: state.triageQueue,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `axlero_triage_queue_${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
   async function runGradcam() {
     if (!state.currentFile) return null;
 
@@ -686,6 +738,9 @@
     // Populate Side-by-Side View
     el.sbsOverlay.src = data.overlay_base64;
     el.sbsHeatmap.src = data.heatmap_base64;
+    if (el.sbsHeatmapLabel) {
+      el.sbsHeatmapLabel.textContent = `Activation Map (${String(data.colormap || "jet").toUpperCase()})`;
+    }
 
     // Populate Standalone View
     el.rawHeatmapImage.src = data.heatmap_base64;
@@ -949,6 +1004,9 @@
     if (el.btnExportCsv) {
       el.btnExportCsv.addEventListener("click", exportQueueCsv);
     }
+    if (el.btnExportQueueJson) {
+      el.btnExportQueueJson.addEventListener("click", exportQueueJson);
+    }
     if (el.btnClearQueue) {
       el.btnClearQueue.addEventListener("click", () => {
         state.triageQueue = [];
@@ -1039,6 +1097,9 @@
           }
           if (el.reviewerNotesInput) el.reviewerNotesInput.value = "";
           await refreshConcordanceSummary();
+          if (state.lastPrediction && state.lastPrediction.scan_sha256) {
+            await checkPriorScanAudit(state.lastPrediction.scan_sha256);
+          }
         } catch (err) {
           console.error("[Frontend] Feedback error:", err);
           alert(`Sign-Off Error: ${err.message}`);

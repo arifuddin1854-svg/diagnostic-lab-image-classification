@@ -236,6 +236,7 @@
           </div>
           <div class="batch-actions-row">
             <button class="btn btn-outline btn-sm" id="btnExportCsv" disabled>Export Shift CSV</button>
+            <button class="btn btn-outline btn-sm" id="btnExportQueueJson" disabled>Export Queue JSON</button>
             <button class="btn btn-outline btn-sm" id="btnClearQueue" disabled>Clear Queue</button>
           </div>
         </div>
@@ -331,7 +332,7 @@
             <div class="view-mode-tabs">
               <button class="tab-btn active" data-mode="overlay" id="tabOverlay">Overlay</button>
               <button class="tab-btn" data-mode="sideBySide" id="tabSideBySide">Side-by-Side</button>
-              <button class="tab-btn" data-mode="heatmap" id="tabHeatmap">Raw Jet Saliency</button>
+              <button class="tab-btn" data-mode="heatmap" id="tabHeatmap">Standalone Saliency</button>
             </div>
           </div>
 
@@ -411,7 +412,7 @@
                 <img id="sbsOverlay" alt="Overlay" class="side-img" src="">
               </div>
               <div class="side-col">
-                <span class="side-label">Activation Map (Jet)</span>
+                <span class="side-label" id="sbsHeatmapLabel">Activation Map (JET)</span>
                 <img id="sbsHeatmap" alt="Heatmap" class="side-img" src="">
               </div>
             </div>
@@ -470,6 +471,7 @@
               <button class="btn btn-outline btn-sm" id="btnExportFeedbackCsv" type="button">Export Sign-Off CSV</button>
             </div>
           </div>
+          <div class="prior-audit-banner hidden" id="priorScanAuditBanner"></div>
           <div class="verification-grid">
             <input type="text" id="reviewerIdInput" class="clinical-input" placeholder="Reviewer ID (e.g., DR-RAD-01)" value="RAD-ON-CALL">
             <select id="verdictSelect" class="target-select">

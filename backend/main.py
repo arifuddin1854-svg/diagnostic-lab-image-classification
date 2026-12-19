@@ -577,6 +577,8 @@ async def metadata():
             "gradcam_saliency": True,
             "clinical_audit_export": True,
             "batch_triage_max_files": MAX_BATCH_FILES,
+            "supported_colormaps": ["jet", "viridis", "inferno", "turbo"],
+            "supported_formats": ["JPEG", "PNG (8/16-bit)", "TIFF", "WebP"],
         },
         "disclaimer": DISCLAIMER_TEXT,
     }
