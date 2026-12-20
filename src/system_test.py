@@ -1,6 +1,6 @@
-"""Axlero Diagnostic Lab — End-to-End System Testing & Bug Fixing Verifier (Day 19)
+"""Axlero Diagnostic Lab — End-to-End System Testing & Bug Fixing Verifier (v2.0)
 
-Performs comprehensive diagnostic audit across all 8 pipeline layers:
+Performs comprehensive diagnostic audit across all 10 pipeline layers:
 1. Environment & Hardware Runtime
 2. Dataset & Sample Cohort Integrity
 3. Model Architecture & Checkpoint Specifications
@@ -9,6 +9,8 @@ Performs comprehensive diagnostic audit across all 8 pipeline layers:
 6. Grad-CAM Saliency & Overlay Generation
 7. FastAPI REST API Latency Benchmarks
 8. Edge Cases & Fault Tolerance Stress Testing
+9. Core Clinical Capabilities (IQA, Batch, Saliency, Tracing)
+10. Advanced Production Capabilities (K8s Probes, Prometheus, TTA, HDR/16-bit, Colormaps, Audit Filter)
 
 Generates:
 - reports/system_test_results.json
@@ -362,8 +364,76 @@ def run_system_diagnostics() -> Dict[str, Any]:
         **prod_checks,
         "status": "PASSED" if all(prod_checks.values()) else "FAILED",
     }
+    if not all(prod_checks.values()):
+        results["overall_status"] = "FAILED"
     for check_name, passed in prod_checks.items():
         print(f"  \u2714 Production check '{check_name}': {'Verified' if passed else 'Failed'}")
+
+    # -------------------------------------------------------------------------
+    # 10. Advanced Production Capabilities Audit (Days 31-37)
+    # -------------------------------------------------------------------------
+    print("\n[Stage 10/10] Auditing Days 31-37 Capabilities (K8s, Prometheus, TTA, HDR, Colormaps)...")
+    adv_checks: Dict[str, bool] = {}
+    with TestClient(app) as client:
+        buf = io.BytesIO()
+        sample_img.save(buf, format="JPEG")
+        img_bytes = buf.getvalue()
+
+        r_live = client.get("/health/live")
+        r_ready = client.get("/health/ready")
+        adv_checks["k8s_probes_operational"] = (
+            r_live.status_code == 200 and r_live.json().get("status") == "alive"
+            and r_ready.status_code == 200 and r_ready.json().get("status") == "ready"
+        )
+
+        r_prom = client.get("/metrics/prometheus")
+        prom_body = r_prom.text
+        adv_checks["prometheus_exposition_operational"] = (
+            r_prom.status_code == 200
+            and "axlero_inferences_total" in prom_body
+            and "axlero_p95_latency_ms" in prom_body
+            and "axlero_tta_inferences_total" in prom_body
+        )
+
+        r_tta = client.post("/predict?tta=true", files={"file": ("tta_sample.jpeg", img_bytes, "image/jpeg")})
+        tta_json = r_tta.json() if r_tta.status_code == 200 else {}
+        adv_checks["tta_pipeline_operational"] = (
+            r_tta.status_code == 200
+            and tta_json.get("tta_applied") is True
+            and isinstance(tta_json.get("tta_pneumonia_spread"), (int, float))
+        )
+
+        r_cmap = client.post(
+            "/gradcam?colormap=viridis",
+            files={"file": ("cmap_sample.jpeg", img_bytes, "image/jpeg")},
+        )
+        adv_checks["colormap_viridis_operational"] = (
+            r_cmap.status_code == 200 and r_cmap.json().get("colormap") == "viridis"
+        )
+
+        hdr_ramp = np.linspace(0, 65535, 256 * 256, dtype=np.uint16).reshape(256, 256)
+        hdr_buf = io.BytesIO()
+        Image.fromarray(hdr_ramp, mode="I;16").save(hdr_buf, format="PNG")
+        r_hdr = client.post("/predict", files={"file": ("hdr_16bit.png", hdr_buf.getvalue(), "image/png")})
+        adv_checks["hdr_16bit_supported"] = (
+            r_hdr.status_code == 200
+            and r_hdr.json().get("quality_assessment", {}).get("quality_status") == "OPTIMAL"
+        )
+
+        sample_sha = tta_json.get("scan_sha256", "0" * 64)
+        r_audit = client.get(f"/audit/feedback?scan_sha256={sample_sha}")
+        adv_checks["scan_audit_filter_operational"] = (
+            r_audit.status_code == 200 and isinstance(r_audit.json().get("total_reviews"), int)
+        )
+
+    results["components"]["advanced_clinical_capabilities"] = {
+        **adv_checks,
+        "status": "PASSED" if all(adv_checks.values()) else "FAILED",
+    }
+    if not all(adv_checks.values()):
+        results["overall_status"] = "FAILED"
+    for check_name, passed in adv_checks.items():
+        print(f"  \u2714 Advanced check '{check_name}': {'Verified' if passed else 'Failed'}")
 
     # -------------------------------------------------------------------------
     # Save Machine-Readable JSON Audit Report
@@ -456,7 +526,7 @@ def run_system_diagnostics() -> Dict[str, Any]:
     print(f"[System Test] Verification figure generated at: {fig_path}")
 
     print("\n" + "=" * 80)
-    print("   ALL 8 PIPELINE TIERS SUCCESSFULLY VERIFIED — SYSTEM READY FOR HANDOVER")
+    print(f"   10-TIER PIPELINE VERIFICATION COMPLETE — OVERALL STATUS: {results['overall_status']}")
     print("=" * 80)
     return results
 

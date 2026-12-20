@@ -1416,6 +1416,12 @@ body {
   gap: 6px;
 }
 
+.pacs-hotkeys-hint {
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  letter-spacing: 0.01em;
+}
+
 .btn-toggle-active {
   border-color: var(--color-brand) !important;
   color: var(--color-brand) !important;
@@ -1567,7 +1573,18 @@ body {
     color: #000 !important;
   }
 
-  .top-nav, .disclaimer-banner, .panel-input, .report-actions-row, .app-footer, .slider-control, .view-mode-tabs {
+  .top-nav,
+  .disclaimer-banner,
+  .panel-input,
+  .report-actions-row,
+  .app-footer,
+  .slider-control,
+  .view-mode-tabs,
+  .pacs-window-bar,
+  .verification-header-actions,
+  .verification-controls,
+  .verification-notes-row,
+  .threshold-control-card {
     display: none !important;
   }
 

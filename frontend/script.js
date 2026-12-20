@@ -1235,7 +1235,7 @@
       el.btnResetPacsWindow.addEventListener("click", resetPacsViewerControls);
     }
 
-    // Radiologist keyboard hotkeys: 'i' toggles invert film, '0' resets W/L & zoom
+    // Radiologist keyboard hotkeys: 'i' invert film, 'z' zoom 1.5x, '0' reset W/L & zoom, 'r' re-run analysis
     document.addEventListener("keydown", (event) => {
       const targetTag = event.target && event.target.tagName ? event.target.tagName.toLowerCase() : "";
       if (targetTag === "input" || targetTag === "select" || targetTag === "textarea") return;
@@ -1244,8 +1244,12 @@
       const key = (event.key || "").toLowerCase();
       if (key === "i") {
         togglePacsInvert();
+      } else if (key === "z") {
+        togglePacsZoom();
       } else if (key === "0") {
         resetPacsViewerControls();
+      } else if (key === "r" && state.currentFile) {
+        runDualAnalysis();
       }
     });
   }
