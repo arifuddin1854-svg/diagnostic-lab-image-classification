@@ -1559,6 +1559,38 @@ body {
   line-height: 1.4;
 }
 
+.threshold-actions-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.threshold-sweep-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.sweep-chip {
+  font-size: 0.7rem;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+}
+
+.sweep-chip.pneumonia {
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
+.sweep-chip.normal {
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
+}
+
 /* --- Helpers --- */
 .hidden {
   display: none !important;

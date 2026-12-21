@@ -163,6 +163,8 @@
     // Threshold Simulation Control
     thresholdSlider: document.getElementById("thresholdSlider"),
     thresholdValueDisplay: document.getElementById("thresholdValueDisplay"),
+    btnThresholdSweep: document.getElementById("btnThresholdSweep"),
+    thresholdSweepResults: document.getElementById("thresholdSweepResults"),
     btnResetThreshold: document.getElementById("btnResetThreshold"),
   };
 
@@ -244,6 +246,7 @@
     el.btnDualAnalyze.disabled = !enable;
     el.btnPredictOnly.disabled = !enable;
     el.btnGradcamOnly.disabled = !enable;
+    if (el.btnThresholdSweep) el.btnThresholdSweep.disabled = !enable;
   }
 
   function handleImageFile(file) {
@@ -348,6 +351,10 @@
     if (el.priorScanAuditBanner) {
       el.priorScanAuditBanner.classList.add("hidden");
       el.priorScanAuditBanner.textContent = "";
+    }
+    if (el.thresholdSweepResults) {
+      el.thresholdSweepResults.classList.add("hidden");
+      el.thresholdSweepResults.innerHTML = "";
     }
   }
 
@@ -1045,6 +1052,43 @@
         updateThresholdDisplay(57);
         if (state.currentFile && state.lastPrediction) {
           runDualAnalysis();
+        }
+      });
+    }
+
+    if (el.btnThresholdSweep) {
+      el.btnThresholdSweep.addEventListener("click", async () => {
+        if (!state.currentFile || !el.thresholdSweepResults) return;
+        const formData = new FormData();
+        formData.append("file", state.currentFile);
+        const ttaEnabled = Boolean(el.ttaToggle && el.ttaToggle.checked);
+        const qs = new URLSearchParams({
+          thresholds: "0.45,0.57,0.70,0.85",
+          tta: ttaEnabled ? "true" : "false",
+        });
+        el.btnThresholdSweep.disabled = true;
+        try {
+          const resp = await fetch(`${API_BASE_URL}/predict/sensitivity?${qs.toString()}`, {
+            method: "POST",
+            headers: getApiHeaders(),
+            body: formData,
+          });
+          if (!resp.ok) {
+            const errJson = await resp.json().catch(() => ({}));
+            throw new Error(errJson.detail || `Sensitivity sweep failed (${resp.status})`);
+          }
+          const data = await resp.json();
+          el.thresholdSweepResults.innerHTML = (data.sweep || []).map(pt => {
+            const cls = pt.prediction === "PNEUMONIA" ? "pneumonia" : "normal";
+            const tag = pt.borderline_flag ? " (Borderline)" : "";
+            return `<span class="sweep-chip ${cls}">p\u2265${Number(pt.threshold).toFixed(2)}: ${pt.prediction}${tag}</span>`;
+          }).join("");
+          el.thresholdSweepResults.classList.remove("hidden");
+        } catch (err) {
+          console.error("[Frontend] Sensitivity sweep error:", err);
+          alert(`Sensitivity Sweep Error: ${err.message}`);
+        } finally {
+          el.btnThresholdSweep.disabled = !state.currentFile;
         }
       });
     }

@@ -12,7 +12,7 @@ Implements:
 from pathlib import Path
 from typing import Any, Dict, List, Tuple, Union
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 import torch
 import torchvision.transforms as T
 
@@ -23,7 +23,11 @@ DEFAULT_IMAGE_SIZE = (224, 224)
 
 
 def standardize_pil_to_rgb(img: Image.Image) -> Image.Image:
-    """Convert any PIL radiograph (including 16-bit 'I;16'/'I' or float 'F') to 8-bit RGB."""
+    """Apply EXIF orientation transposition and convert any radiograph (incl. 16-bit 'I;16'/'F') to 8-bit RGB."""
+    try:
+        img = ImageOps.exif_transpose(img)
+    except Exception:
+        pass
     if img.mode.startswith("I") or img.mode == "F":
         arr = np.asarray(img, dtype=np.float32)
         arr_min = float(np.min(arr))

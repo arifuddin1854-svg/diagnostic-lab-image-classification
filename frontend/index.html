@@ -189,12 +189,16 @@
         <div class="guideline-card">
           <div class="threshold-header-row">
             <h4>Clinical Decision Threshold Control</h4>
-            <button class="btn-link-reset" id="btnResetThreshold" type="button">Reset (0.57)</button>
+            <div class="threshold-actions-group">
+              <button class="btn-link-reset" id="btnThresholdSweep" type="button" disabled>Sweep Cutoffs</button>
+              <button class="btn-link-reset" id="btnResetThreshold" type="button">Reset (0.57)</button>
+            </div>
           </div>
           <div class="threshold-slider-row">
             <input type="range" id="thresholdSlider" min="10" max="90" value="57" class="range-slider">
             <span class="threshold-pill" id="thresholdValueDisplay">p &ge; 0.57 (Locked Calibrated)</span>
           </div>
+          <div class="threshold-sweep-row hidden" id="thresholdSweepResults"></div>
           <p>
             Standard classifiers threshold at \(p \ge 0.50\). Axlero locks the clinical boundary at <strong>\(p \ge 0.57\)</strong> (achieving <strong>97.9% recall</strong> on the 624-patient test cohort). Adjust above to simulate sensitivity tradeoffs.
           </p>
@@ -207,7 +211,7 @@
               <h4>Ward Batch Triage Queue</h4>
               <span class="batch-sub">Prioritizes urgent high-risk cases automatically (max 20)</span>
             </div>
-            <input type="file" id="batchFileInput" accept="image/jpeg,image/png,image/jpg,image/webp" multiple class="file-input-hidden">
+            <input type="file" id="batchFileInput" accept="image/jpeg,image/png,image/jpg,image/webp,image/tiff,.tif,.tiff" multiple class="file-input-hidden">
             <button class="btn btn-secondary btn-sm" id="btnBatchUpload">
               <span>Upload Batch</span>
             </button>

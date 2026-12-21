@@ -338,6 +338,27 @@ class PredictionResponse(BaseModel):
     disclaimer: str = Field(..., examples=[DISCLAIMER_TEXT])
 
 
+class SensitivityThresholdPoint(BaseModel):
+    threshold: float
+    prediction: str
+    risk_tier: str
+    borderline_flag: bool
+    clinical_advisory: str
+
+
+class ThresholdSensitivityResponse(BaseModel):
+    filename: str
+    scan_sha256: str = ""
+    probabilities: PredictionProbabilities
+    tta_applied: bool = False
+    tta_pneumonia_spread: float = 0.0
+    flip_threshold: float
+    sweep: List[SensitivityThresholdPoint]
+    quality_assessment: QualityAssessment
+    inference_time_ms: float
+    disclaimer: str
+
+
 class SaliencyMetrics(BaseModel):
     hotspot_coverage_pct: float = Field(0.0, examples=[14.25])
     peak_coords_norm: List[float] = Field(default_factory=lambda: [0.5, 0.5], examples=[[0.312, 0.648]])
@@ -504,6 +525,7 @@ async def root():
             "metrics": "/metrics",
             "metrics_prometheus": "/metrics/prometheus",
             "predict": "/predict [POST]",
+            "predict_sensitivity": "/predict/sensitivity [POST]",
             "predict_batch": "/predict/batch [POST]",
             "gradcam": "/gradcam [POST]",
             "gradcam_image": "/gradcam/image [POST]",
@@ -576,6 +598,7 @@ async def metadata():
             "tta_2view_flip": True,
             "gradcam_saliency": True,
             "clinical_audit_export": True,
+            "threshold_sensitivity_sweep": True,
             "batch_triage_max_files": MAX_BATCH_FILES,
             "supported_colormaps": ["jet", "viridis", "inferno", "turbo"],
             "supported_formats": ["JPEG", "PNG (8/16-bit)", "TIFF", "WebP"],
@@ -828,6 +851,90 @@ async def predict(
         clinical_advisory=str(result.get("clinical_advisory", advisory)),
         tta_applied=bool(result.get("tta_applied", tta)),
         tta_pneumonia_spread=float(result.get("tta_pneumonia_spread", 0.0)),
+        quality_assessment=QualityAssessment(**quality_dict),
+        inference_time_ms=latency_ms,
+        disclaimer=DISCLAIMER_TEXT,
+    )
+
+
+DEFAULT_SWEEP_THRESHOLDS = [0.35, 0.45, 0.50, 0.57, 0.65, 0.75]
+
+
+def parse_threshold_sweep_list(raw: Optional[str]) -> List[float]:
+    """Parse and validate comma-separated decision thresholds in [0.05, 0.95]."""
+    if raw is None or not raw.strip():
+        return list(DEFAULT_SWEEP_THRESHOLDS)
+    parsed: List[float] = []
+    for token in raw.split(","):
+        cleaned = token.strip()
+        if not cleaned:
+            continue
+        try:
+            val = round(float(cleaned), 4)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid threshold value '{cleaned}' in sweep list.",
+            )
+        if not (0.05 <= val <= 0.95):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Sweep threshold {val} outside allowed [0.05, 0.95] range.",
+            )
+        if val not in parsed:
+            parsed.append(val)
+    if not parsed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Threshold sweep list cannot be empty.",
+        )
+    return parsed
+
+
+@app.post("/predict/sensitivity", response_model=ThresholdSensitivityResponse, summary="Single-Pass Multi-Threshold Sensitivity Sweep")
+async def predict_sensitivity(
+    file: UploadFile = File(...),
+    thresholds: Optional[str] = Query(None, description="Comma-separated cutoffs in [0.05, 0.95], e.g. '0.45,0.57,0.70'"),
+    tta: bool = Query(False, description="Enable 2-view horizontal-flip Test-Time Augmentation averaging"),
+    _: None = Depends(verify_api_key),
+):
+    """Evaluate a single radiograph once and compute triage decisions across multiple candidate thresholds."""
+    sweep_cutoffs = parse_threshold_sweep_list(thresholds)
+    t0 = time.perf_counter()
+    contents = await file.read()
+    pil_image = validate_uploaded_image(file, contents)
+    scan_hash = compute_scan_sha256(contents)
+
+    quality_dict = assess_radiograph_quality(pil_image)
+    result = classify_pil_image(pil_image, threshold=CALIBRATED_THRESHOLD, use_tta=tta)
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    prob_pneu = float(result["prob_pneu"])
+    sweep_points: List[SensitivityThresholdPoint] = []
+    for cutoff in sweep_cutoffs:
+        is_pneu = prob_pneu >= cutoff
+        borderline_flag, _, advisory = compute_uncertainty_advisory(prob_pneu, cutoff)
+        sweep_points.append(
+            SensitivityThresholdPoint(
+                threshold=cutoff,
+                prediction="PNEUMONIA" if is_pneu else "NORMAL",
+                risk_tier="HIGH RISK (URGENT REVIEW)" if is_pneu else "STANDARD TRIAGE",
+                borderline_flag=borderline_flag,
+                clinical_advisory=advisory,
+            )
+        )
+
+    return ThresholdSensitivityResponse(
+        filename=file.filename or "uploaded_xray.jpeg",
+        scan_sha256=scan_hash,
+        probabilities=PredictionProbabilities(
+            NORMAL=round(result["prob_normal"], 4),
+            PNEUMONIA=round(prob_pneu, 4),
+        ),
+        tta_applied=bool(result.get("tta_applied", tta)),
+        tta_pneumonia_spread=float(result.get("tta_pneumonia_spread", 0.0)),
+        flip_threshold=round(prob_pneu, 4),
+        sweep=sweep_points,
         quality_assessment=QualityAssessment(**quality_dict),
         inference_time_ms=latency_ms,
         disclaimer=DISCLAIMER_TEXT,
