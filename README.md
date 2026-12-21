@@ -177,19 +177,28 @@ docker compose up --build
 
 ### 3. Headless CLI Triage Tool
 ```bash
-python src/cli_predict.py --input frontend/sample_images --gradcam-dir outputs/gradcams --output-json outputs/triage.json --output-csv outputs/queue.csv
+python src/cli_predict.py --input frontend/sample_images --tta --colormap viridis --gradcam-dir outputs/gradcams --output-json outputs/triage.json --output-csv outputs/queue.csv
 ```
 
-### 4. 9-Stage End-to-End System Verifier
+### 4. 10-Stage End-to-End System Verifier
 ```bash
 python src/system_test.py
 ```
 
 ---
 
+## Post-Release Enhancements (Days 31–39)
+
+- **Observability & K8s Probes:** `/health/live`, `/health/ready`, and `/metrics/prometheus` exposition including rolling P95 latency, TTA counts, and borderline case gauges.
+- **2-View Test-Time Augmentation (`?tta=true`):** Batched `(2, 3, 224, 224)` horizontal-flip averaging and spread reporting across API, CLI, and PACS UI.
+- **Clinical Ingestion Hardening:** Automatic EXIF orientation transposition (`ImageOps.exif_transpose`) and 16-bit HDR (`I;16`) PNG/TIFF dynamic range standardization.
+- **Explainability & Audit Workflows:** Perceptually uniform Grad-CAM colormaps (`jet`, `viridis`, `inferno`, `turbo`), `/audit/feedback?scan_sha256=` lookup banner, single-pass `/predict/sensitivity` cutoff sweep, PACS hotkeys (`I`, `Z`, `0`, `R`), and shift queue JSON export.
+
+---
+
 ## API Reference & Configuration
 
-See [`reports/backend_api_documentation.md`](reports/backend_api_documentation.md) for full schemas. Key runtime environment variables:
+See [`reports/backend_api_documentation.md`](reports/backend_api_documentation.md) for full schemas (`v1.6.0`). Key runtime environment variables:
 - `AXLERO_API_KEY`: Optional secret enabling constant-time `X-API-Key` authentication on inference, Grad-CAM, audit export, and feedback endpoints.
 - `AXLERO_FEEDBACK_LOG_PATH`: Optional JSONL path for durable persistence of radiologist sign-offs across restarts.
 - `MLFLOW_ALLOW_FILE_STORE`: Set `"true"` by default in CI/tracking (`src/tracking.py` automatically falls back to SQLite if disallowed).
@@ -198,7 +207,7 @@ See [`reports/backend_api_documentation.md`](reports/backend_api_documentation.m
 
 ## Automated Testing & Quality Assurance
 
-Run the full automated test suite across all **23 test modules**:
+Run the full automated test suite across **32 test modules**:
 ```bash
 python -m pytest tests/ -v --tb=short
 ```

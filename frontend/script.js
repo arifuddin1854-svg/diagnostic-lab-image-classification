@@ -563,8 +563,10 @@
       const hasFile = Boolean(state.queuedFiles[row.queue_key]);
       const rowCls = hasFile ? "queue-row clickable" : "queue-row";
       const hashTitle = row.scan_sha256 ? ` (SHA256: ${row.scan_sha256.slice(0, 12)})` : "";
+      const ttaTitle = row.tta_applied ? ` | TTA Spread: ${(Number(row.tta_pneumonia_spread || 0) * 100).toFixed(1)}%` : "";
+      const ttaMark = row.tta_applied ? " [TTA]" : "";
       return `<tr class="${rowCls}" data-queue-key="${row.queue_key}">
-        <td title="${row.filename}${hashTitle}">${row.filename}</td>
+        <td title="${row.filename}${hashTitle}${ttaTitle}">${row.filename}${ttaMark}</td>
         <td><span class="queue-badge ${badgeCls}">${row.prediction}</span></td>
         <td>${pPct}%</td>
         <td>${row.inference_time_ms} ms</td>

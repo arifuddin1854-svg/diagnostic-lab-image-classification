@@ -33,7 +33,7 @@ import numpy as np
 from PIL import Image
 import torch
 
-from src.gradcam import GradCAM, compute_saliency_metrics
+from src.gradcam import GradCAM, compute_saliency_metrics, resolve_gradcam_colormap
 from src.model import build_model, get_gradcam_target_layer
 from src.preprocessing import (
     DEFAULT_IMAGE_SIZE,
@@ -122,8 +122,13 @@ def run_cli_triage(
     output_csv: Optional[Path] = None,
     models_dir: Optional[Path] = None,
     use_tta: bool = False,
+    colormap: str = "jet",
 ) -> Dict[str, Any]:
     """Execute batch or single-file radiograph triage and return structured summary."""
+    if not (0.05 <= threshold <= 0.95):
+        raise ValueError(f"Threshold {threshold} must be within [0.05, 0.95].")
+    cmap_name, cmap_code = resolve_gradcam_colormap(colormap)
+
     image_paths = discover_radiographs(input_path)
     if not image_paths:
         raise ValueError(f"No supported radiograph images found in: {input_path}")
@@ -182,7 +187,7 @@ def run_cli_triage(
                     )
                     saliency_metrics = compute_saliency_metrics(heatmap)
                     img_np = np.array(pil_img.resize(DEFAULT_IMAGE_SIZE))
-                    overlay = gradcam_engine.overlay_heatmap(img_np, heatmap)
+                    overlay = gradcam_engine.overlay_heatmap(img_np, heatmap, colormap=cmap_code)
                     out_file = gradcam_dir / f"gradcam_{img_path.stem}.png"
                     cv2.imwrite(str(out_file), cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR))
                     gradcam_output_path = str(out_file)
@@ -228,6 +233,7 @@ def run_cli_triage(
         "compute_device": str(device),
         "calibrated_threshold": threshold,
         "tta_enabled": bool(use_tta),
+        "gradcam_colormap": cmap_name,
         "total_discovered": len(image_paths),
         "processed_count": len(results),
         "failed_count": len(errors),
@@ -317,6 +323,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Enable 2-view horizontal-flip Test-Time Augmentation averaging.",
     )
+    parser.add_argument(
+        "--colormap",
+        type=str,
+        default="jet",
+        choices=["jet", "viridis", "inferno", "turbo"],
+        help="Grad-CAM overlay colormap palette (default: jet).",
+    )
     return parser
 
 
@@ -330,6 +343,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         output_json=args.output_json,
         output_csv=args.output_csv,
         use_tta=args.tta,
+        colormap=args.colormap,
     )
     print(
         f"[CLI TRIAGE] Processed {summary['processed_count']}/{summary['total_discovered']} "
