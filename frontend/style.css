@@ -1591,6 +1591,30 @@ body {
   color: #6ee7b7;
 }
 
+.queue-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-queue-filter {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 3px 10px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-queue-filter.active {
+  border-color: var(--color-brand);
+  color: var(--color-brand);
+  background: rgba(14, 165, 233, 0.14);
+}
+
 /* --- Helpers --- */
 .hidden {
   display: none !important;

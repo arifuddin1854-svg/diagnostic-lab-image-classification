@@ -26,6 +26,7 @@
     activeViewMode: "overlay",
     triageQueue: [],
     queuedFiles: {},
+    queueFilter: "ALL",
     operatingThreshold: 0.57,
   };
 
@@ -156,6 +157,7 @@
     queueUrgentCount: document.getElementById("queueUrgentCount"),
     queueStandardCount: document.getElementById("queueStandardCount"),
     triageQueueBody: document.getElementById("triageQueueBody"),
+    queueFilterButtons: document.querySelectorAll(".btn-queue-filter"),
     btnExportCsv: document.getElementById("btnExportCsv"),
     btnExportQueueJson: document.getElementById("btnExportQueueJson"),
     btnClearQueue: document.getElementById("btnClearQueue"),
@@ -557,7 +559,16 @@
       return;
     }
 
-    el.triageQueueBody.innerHTML = queue.map(row => {
+    const filteredQueue = state.queueFilter === "ALL"
+      ? queue
+      : queue.filter(row => row.prediction === state.queueFilter);
+
+    if (filteredQueue.length === 0) {
+      el.triageQueueBody.innerHTML = `<tr class="queue-empty-row"><td colspan="4">No ${state.queueFilter.toLowerCase()} cases in the active filter view.</td></tr>`;
+      return;
+    }
+
+    el.triageQueueBody.innerHTML = filteredQueue.map(row => {
       const badgeCls = row.prediction === "PNEUMONIA" ? "pneumonia" : "normal";
       const pPct = (row.prob_pneumonia * 100).toFixed(1);
       const hasFile = Boolean(state.queuedFiles[row.queue_key]);
@@ -1015,6 +1026,15 @@
     }
     if (el.btnExportQueueJson) {
       el.btnExportQueueJson.addEventListener("click", exportQueueJson);
+    }
+    if (el.queueFilterButtons && el.queueFilterButtons.length > 0) {
+      el.queueFilterButtons.forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.queueFilter = btn.dataset.filter || "ALL";
+          el.queueFilterButtons.forEach(b => b.classList.toggle("active", b === btn));
+          renderTriageQueue();
+        });
+      });
     }
     if (el.btnClearQueue) {
       el.btnClearQueue.addEventListener("click", () => {

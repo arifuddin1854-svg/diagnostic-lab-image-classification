@@ -1254,14 +1254,27 @@ async def export_clinical_report(
     )
 
 
-def build_feedback_summary(scan_sha256: Optional[str] = None) -> AuditFeedbackSummary:
-    """Compute clinician concordance rates, optionally filtered to a single scan SHA-256 digest."""
+ALLOWED_AUDIT_VERDICTS = {"AGREE", "DISAGREE", "INDETERMINATE"}
+
+
+def build_feedback_summary(
+    scan_sha256: Optional[str] = None,
+    verdict: Optional[str] = None,
+) -> AuditFeedbackSummary:
+    """Compute clinician concordance rates, optionally filtered by scan SHA-256 and/or verdict."""
     raw_log: List[Dict[str, Any]] = app_state.setdefault("feedback_log", [])
+    log = raw_log
     if scan_sha256 and scan_sha256.strip():
         target_hash = scan_sha256.strip().lower()
-        log = [item for item in raw_log if str(item.get("scan_sha256", "")).strip().lower() == target_hash]
-    else:
-        log = raw_log
+        log = [item for item in log if str(item.get("scan_sha256", "")).strip().lower() == target_hash]
+    if verdict and verdict.strip():
+        normalized_verdict = verdict.strip().upper()
+        if normalized_verdict not in ALLOWED_AUDIT_VERDICTS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid verdict filter '{verdict}'. Allowed values: AGREE, DISAGREE, INDETERMINATE.",
+            )
+        log = [item for item in log if str(item.get("clinician_verdict", "")).upper() == normalized_verdict]
     total = len(log)
     agree = sum(1 for item in log if item["clinician_verdict"] == "AGREE")
     disagree = sum(1 for item in log if item["clinician_verdict"] == "DISAGREE")
@@ -1333,9 +1346,10 @@ async def submit_audit_feedback(
 @app.get("/audit/feedback", response_model=AuditFeedbackSummary, summary="Get Clinician Concordance Summary")
 async def get_audit_feedback(
     scan_sha256: Optional[str] = Query(None, description="Optional SHA-256 scan digest filter"),
+    verdict: Optional[str] = Query(None, description="Optional verdict filter: AGREE, DISAGREE, or INDETERMINATE"),
 ):
     """Return radiologist verification concordance metrics and recent sign-off entries."""
-    return build_feedback_summary(scan_sha256=scan_sha256)
+    return build_feedback_summary(scan_sha256=scan_sha256, verdict=verdict)
 
 
 @app.get("/audit/feedback/export", summary="Export Radiologist Verification Sign-Off Audit CSV")

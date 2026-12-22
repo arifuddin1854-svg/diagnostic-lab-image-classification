@@ -221,6 +221,11 @@
             <span class="queue-pill urgent">Urgent: <strong id="queueUrgentCount">0</strong></span>
             <span class="queue-pill normal">Standard: <strong id="queueStandardCount">0</strong></span>
           </div>
+          <div class="queue-filter-bar" id="queueFilterBar">
+            <button type="button" class="btn-queue-filter active" data-filter="ALL" id="queueFilterAll">All</button>
+            <button type="button" class="btn-queue-filter" data-filter="PNEUMONIA" id="queueFilterUrgent">Urgent</button>
+            <button type="button" class="btn-queue-filter" data-filter="NORMAL" id="queueFilterNormal">Standard</button>
+          </div>
           <div class="triage-queue-wrap">
             <table class="triage-queue-table">
               <thead>

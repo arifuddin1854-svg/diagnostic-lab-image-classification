@@ -14,7 +14,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 \
     libgomp1 \
     curl \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --shell /bin/bash axlero
 
 # Install backend dependencies first for layer caching
 COPY backend/requirements.txt ./backend/requirements.txt
@@ -27,9 +28,12 @@ COPY backend/ ./backend/
 COPY frontend/ ./frontend/
 COPY models/*.json ./models/
 
+RUN mkdir -p /app/audit_logs && chown -R axlero:axlero /app
+USER axlero
+
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
+    CMD curl -f http://localhost:8000/health/ready || exit 1
 
 CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
