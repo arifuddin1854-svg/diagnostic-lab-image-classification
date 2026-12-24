@@ -1593,8 +1593,40 @@ body {
 
 .queue-filter-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+.queue-search-input {
+  margin-left: auto;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+  border-radius: var(--radius-sm);
+  font-size: 0.72rem;
+  padding: 4px 8px;
+  min-width: 140px;
+}
+
+.queue-search-input:focus {
+  outline: none;
+  border-color: var(--color-brand);
+}
+
+.sha-badge {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.68rem;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: var(--text-secondary);
+}
+
+.pacs-preset-select {
+  font-size: 0.72rem !important;
+  padding: 3px 6px !important;
 }
 
 .btn-queue-filter {

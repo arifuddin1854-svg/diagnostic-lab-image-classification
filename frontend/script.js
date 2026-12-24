@@ -27,6 +27,7 @@
     triageQueue: [],
     queuedFiles: {},
     queueFilter: "ALL",
+    queueSearchTerm: "",
     operatingThreshold: 0.57,
   };
 
@@ -69,6 +70,7 @@
     spinnerDual: document.getElementById("spinnerDual"),
 
     // Results / Triage
+    scanShaBadge: document.getElementById("scanShaBadge"),
     qualityBadge: document.getElementById("qualityBadge"),
     latencyBadge: document.getElementById("latencyBadge"),
     triageDecisionBox: document.getElementById("triageDecisionBox"),
@@ -118,6 +120,7 @@
     apiKeyStatusText: document.getElementById("apiKeyStatusText"),
 
     // PACS Window/Level Display Controls
+    pacsPresetSelect: document.getElementById("pacsPresetSelect"),
     pacsBrightnessSlider: document.getElementById("pacsBrightnessSlider"),
     pacsBrightnessVal: document.getElementById("pacsBrightnessVal"),
     pacsContrastSlider: document.getElementById("pacsContrastSlider"),
@@ -148,6 +151,7 @@
 
     btnPrintReport: document.getElementById("btnPrintReport"),
     btnDownloadCaseJson: document.getElementById("btnDownloadCaseJson"),
+    btnCopyTriageSummary: document.getElementById("btnCopyTriageSummary"),
     btnDownloadOverlay: document.getElementById("btnDownloadOverlay"),
 
     // Batch Triage Queue
@@ -158,6 +162,7 @@
     queueStandardCount: document.getElementById("queueStandardCount"),
     triageQueueBody: document.getElementById("triageQueueBody"),
     queueFilterButtons: document.querySelectorAll(".btn-queue-filter"),
+    queueSearchInput: document.getElementById("queueSearchInput"),
     btnExportCsv: document.getElementById("btnExportCsv"),
     btnExportQueueJson: document.getElementById("btnExportQueueJson"),
     btnClearQueue: document.getElementById("btnClearQueue"),
@@ -334,6 +339,11 @@
     el.probPneumoniaVal.textContent = "--%";
     el.probPneumoniaFill.style.width = "0%";
     el.latencyBadge.textContent = "Latency: -- ms";
+    if (el.scanShaBadge) {
+      el.scanShaBadge.classList.add("hidden");
+      el.scanShaBadge.textContent = "SHA: --";
+      el.scanShaBadge.title = "Full SHA-256 scan fingerprint";
+    }
     if (el.qualityBadge) {
       el.qualityBadge.className = "quality-badge hidden";
       el.qualityBadge.textContent = "Quality: --";
@@ -343,6 +353,9 @@
     }
     if (el.btnDownloadCaseJson) {
       el.btnDownloadCaseJson.disabled = true;
+    }
+    if (el.btnCopyTriageSummary) {
+      el.btnCopyTriageSummary.disabled = true;
     }
     if (el.btnSubmitFeedback) {
       el.btnSubmitFeedback.disabled = true;
@@ -430,6 +443,11 @@
 
   function renderPrediction(data) {
     el.latencyBadge.textContent = `Latency: ${data.inference_time_ms} ms`;
+    if (el.scanShaBadge && data.scan_sha256) {
+      el.scanShaBadge.textContent = `SHA: ${data.scan_sha256.slice(0, 12)}`;
+      el.scanShaBadge.title = `SHA-256: ${data.scan_sha256}`;
+      el.scanShaBadge.classList.remove("hidden");
+    }
     if (el.qualityBadge && data.quality_assessment) {
       const qa = data.quality_assessment;
       if (qa.quality_status === "OPTIMAL") {
@@ -475,6 +493,9 @@
     }
     if (el.btnDownloadCaseJson) {
       el.btnDownloadCaseJson.disabled = false;
+    }
+    if (el.btnCopyTriageSummary) {
+      el.btnCopyTriageSummary.disabled = false;
     }
     if (el.btnSubmitFeedback) {
       el.btnSubmitFeedback.disabled = false;
@@ -559,12 +580,18 @@
       return;
     }
 
-    const filteredQueue = state.queueFilter === "ALL"
-      ? queue
-      : queue.filter(row => row.prediction === state.queueFilter);
+    const searchTerm = (state.queueSearchTerm || "").trim().toLowerCase();
+    const filteredQueue = queue.filter(row => {
+      const matchesTier = state.queueFilter === "ALL" || row.prediction === state.queueFilter;
+      if (!matchesTier) return false;
+      if (!searchTerm) return true;
+      const fname = String(row.filename || "").toLowerCase();
+      const sha = String(row.scan_sha256 || "").toLowerCase();
+      return fname.includes(searchTerm) || sha.includes(searchTerm);
+    });
 
     if (filteredQueue.length === 0) {
-      el.triageQueueBody.innerHTML = `<tr class="queue-empty-row"><td colspan="4">No ${state.queueFilter.toLowerCase()} cases in the active filter view.</td></tr>`;
+      el.triageQueueBody.innerHTML = `<tr class="queue-empty-row"><td colspan="4">No radiographs match the active filter or search term.</td></tr>`;
       return;
     }
 
@@ -952,6 +979,38 @@
       document.body.removeChild(link);
     });
 
+    if (el.btnCopyTriageSummary) {
+      el.btnCopyTriageSummary.addEventListener("click", async () => {
+        const pred = state.lastPrediction;
+        if (!pred) return;
+        const sm = state.lastGradcam && state.lastGradcam.saliency_metrics;
+        const saliencyLine = sm
+          ? `Grad-CAM Region: ${sm.laterality}, ${sm.vertical_zone}, ${sm.focus_pattern} (${sm.hotspot_coverage_pct}% coverage)`
+          : "Grad-CAM Region: Not run";
+        const noteText = [
+          "AXLERO DIAGNOSTIC LAB — RADIOLOGY TRIAGE NOTE (RESEARCH PROTOTYPE)",
+          `Scan File: ${pred.filename || "uploaded_xray"}`,
+          `SHA-256: ${pred.scan_sha256 || "N/A"}`,
+          `AI Decision: ${pred.prediction} (${pred.risk_tier})`,
+          `Probabilities: PNEUMONIA ${(pred.probabilities.PNEUMONIA * 100).toFixed(1)}% | NORMAL ${(pred.probabilities.NORMAL * 100).toFixed(1)}%`,
+          `Cutoff: p >= ${pred.calibrated_threshold} | TTA: ${pred.tta_applied ? "2-View Flip" : "Single-Pass"} | Borderline: ${pred.borderline_flag ? "YES" : "NO"}`,
+          saliencyLine,
+        ].join("\n");
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(noteText);
+          }
+          const labelSpan = el.btnCopyTriageSummary.querySelector("span");
+          if (labelSpan) {
+            labelSpan.textContent = "Copied!";
+            setTimeout(() => { labelSpan.textContent = "Copy Triage Note"; }, 1800);
+          }
+        } catch (err) {
+          console.warn("[Frontend] Clipboard copy failed:", err);
+        }
+      });
+    }
+
     if (el.btnDownloadCaseJson) {
       el.btnDownloadCaseJson.addEventListener("click", async () => {
         if (!state.lastPrediction) return;
@@ -1034,6 +1093,12 @@
           el.queueFilterButtons.forEach(b => b.classList.toggle("active", b === btn));
           renderTriageQueue();
         });
+      });
+    }
+    if (el.queueSearchInput) {
+      el.queueSearchInput.addEventListener("input", (e) => {
+        state.queueSearchTerm = e.target.value || "";
+        renderTriageQueue();
       });
     }
     if (el.btnClearQueue) {
@@ -1213,7 +1278,7 @@
             ? "Session X-API-Key active (sending on protected requests)"
             : "No key configured (open mode)";
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     if (el.btnSaveApiKey) {
@@ -1270,9 +1335,17 @@
       if (el.rawHeatmapImage) el.rawHeatmapImage.classList.toggle("viewer-zoomed", zoomActive);
     }
 
+    const PACS_WL_PRESETS = {
+      default: { brightness: "100", contrast: "100" },
+      lung: { brightness: "110", contrast: "135" },
+      infiltrate: { brightness: "92", contrast: "175" },
+      mediastinum: { brightness: "80", contrast: "150" },
+    };
+
     function resetPacsViewerControls() {
       invertActive = false;
       zoomActive = false;
+      if (el.pacsPresetSelect) el.pacsPresetSelect.value = "default";
       if (el.pacsBrightnessSlider) el.pacsBrightnessSlider.value = "100";
       if (el.pacsContrastSlider) el.pacsContrastSlider.value = "100";
       if (el.btnInvertRadiograph) el.btnInvertRadiograph.classList.remove("btn-toggle-active");
@@ -1285,11 +1358,25 @@
       applyPacsWindowFilters();
     }
 
+    if (el.pacsPresetSelect) {
+      el.pacsPresetSelect.addEventListener("change", (e) => {
+        const preset = PACS_WL_PRESETS[e.target.value] || PACS_WL_PRESETS.default;
+        if (el.pacsBrightnessSlider) el.pacsBrightnessSlider.value = preset.brightness;
+        if (el.pacsContrastSlider) el.pacsContrastSlider.value = preset.contrast;
+        applyPacsWindowFilters();
+      });
+    }
     if (el.pacsBrightnessSlider) {
-      el.pacsBrightnessSlider.addEventListener("input", applyPacsWindowFilters);
+      el.pacsBrightnessSlider.addEventListener("input", () => {
+        if (el.pacsPresetSelect) el.pacsPresetSelect.value = "default";
+        applyPacsWindowFilters();
+      });
     }
     if (el.pacsContrastSlider) {
-      el.pacsContrastSlider.addEventListener("input", applyPacsWindowFilters);
+      el.pacsContrastSlider.addEventListener("input", () => {
+        if (el.pacsPresetSelect) el.pacsPresetSelect.value = "default";
+        applyPacsWindowFilters();
+      });
     }
     if (el.btnZoomToggle) {
       el.btnZoomToggle.addEventListener("click", togglePacsZoom);
