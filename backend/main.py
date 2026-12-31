@@ -1380,6 +1380,22 @@ async def export_audit_feedback_csv(_: None = Depends(verify_api_key)):
     )
 
 
+@app.get("/report/project-pdf", summary="Download Comprehensive Technical Project Report PDF")
+async def download_project_report_pdf():
+    """Serve the comprehensive technical project report PDF as a downloadable attachment."""
+    pdf_path = base_dir / "reports" / "comprehensive_project_report.pdf"
+    if not pdf_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Comprehensive project report PDF is not generated on disk.",
+        )
+    return FileResponse(
+        path=str(pdf_path),
+        media_type="application/pdf",
+        filename="Axlero_Diagnostic_Lab_Project_Report.pdf",
+    )
+
+
 # --- Static Files & Dashboard UI Mounting ---
 frontend_dir = base_dir / "frontend"
 if frontend_dir.exists():
